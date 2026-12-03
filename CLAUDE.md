@@ -35,7 +35,7 @@ python scripts/check.py --all    # плюс тести з PostgreSQL
 
 - `riskua/` — нова версія; `scripts/` — перевірки; `docs/` — документи; `deploy/` — образ Docker.
 - Старий бот: `app/`, `main.py`, `Dockerfile`, `requirements.txt`, `tests/legacy/`. Він працює
-  на Cloud Run, доки нова версія не покаже той самий звіт. Не змінюй його, крім завдань
+  на сервері (VPS) у Docker, доки нова версія не покаже той самий звіт. Не змінюй його, крім завдань
   перенесення (правило переноситься разом із джерелом даних і тестами) і завдання 1.12.
 - Тести нового коду дзеркалять `riskua/`: `riskua/domain/rules/debts.py` →
   `tests/domain/rules/test_debts.py`. Тести `config.py`, `clock.py`, `logs.py` — у `tests/core/`,
@@ -56,3 +56,7 @@ pip install -e ".[dev]"
 База для `--all`: `docker compose up -d db`, далі в `.env`
 `RISKUA_TEST_DATABASE_URL=postgresql://riskua:<пароль>@localhost:5432/riskua`.
 Тести працюють в окремих схемах і прибирають за собою, тож підходить і робоча база.
+
+Державні сайти (data.gov.ua, реєстр санкцій, Prozorro) із середовища Claude недоступні:
+розвідку наборів і все, що вантажить справжні дані, запускають на сервері
+(`docs/sources/README.md`). Тут — лише тести з `httpx.MockTransport`.
