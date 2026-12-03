@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from probe_stats import FieldStats, TableStats, XmlStats
 
 # Скільки значень довідника показати в клітинці таблиці і якої найбільшої довжини.
-CATEGORIES_SHOWN = 12
+CATEGORIES_SHOWN = 100
 VALUE_LENGTH = 80
 UNITS = ("Б", "КБ", "МБ", "ГБ")
 UNIT_STEP = 1024

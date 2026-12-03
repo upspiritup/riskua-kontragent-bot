@@ -92,3 +92,16 @@ def test_archives_are_opened_one_level_deep_only(tmp_path):
     assert "##### level2.zip" in report
     assert "Формат `.zip` не розбирається" in report
     assert "form.csv" not in report
+
+
+def test_many_files_in_nested_archive_are_counted_not_described(tmp_path):
+    reports = {
+        f"{code}_report.xml": b"<DECLAR><HEAD><TIN>1</TIN></HEAD></DECLAR>" for code in range(25)
+    }
+    path = tmp_path / "year.zip"
+    path.write_bytes(zip_bytes({"S0100115.zip": zip_bytes(reports)}))
+    report = "\n".join(describe_file(path, LIMITS))
+    assert "ZIP, файлів: 25." in report
+    assert report.count("##### ") == 2
+    assert "| … ще 5 файлів |" in report
+    assert "Інші 23 файлів архіву не розбиралися." in report

@@ -24,6 +24,11 @@ ZIP_UTF8_FLAG = 0x800
 MAX_DEPTH = 1
 NESTED_LIMIT_BYTES = 2 * 1024**3
 COPY_CHUNK_BYTES = 1024 * 1024
+# Скільки файлів архіву показати в переліку і скільки розібрати. У Держстату кожен звіт
+# кожної компанії — окремий XML, тисячі однакових файлів: досить кількох, решта — числом.
+MEMBERS_LISTED = 20
+MEMBERS_DESCRIBED = 10
+NESTED_MEMBERS_DESCRIBED = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,27 +96,40 @@ def _describe_nested(stream: IO[bytes], limits: Limits, depth: int) -> list[str]
 
 
 def describe_file(path: Path, limits: Limits, depth: int = 0) -> list[str]:
-    """Розбір завантаженого файла: архів — кожен файл усередині."""
+    """Розбір завантаженого файла: архів — кожен файл усередині, але не більше кількох."""
     if not zipfile.is_zipfile(path):
         with path.open("rb") as stream:
             return describe_stream(path.name, stream, path.stat().st_size, limits, depth)
-    heading = "#" * (4 + depth)
     with zipfile.ZipFile(path) as archive:
         members = [info for info in archive.infolist() if not info.is_dir()]
-        lines = [
-            f"ZIP, файлів: {len(members)}.",
-            "",
-            "| Файл | Розмір | Стиснуто |",
-            "| --- | ---: | ---: |",
-            *(
-                f"| `{cell(member_name(info))}` | {human_size(info.file_size)} "
-                f"| {human_size(info.compress_size)} |"
-                for info in members
-            ),
-        ]
-        for info in members:
+        lines = _members_table(members)
+        limit = MEMBERS_DESCRIBED if depth == 0 else NESTED_MEMBERS_DESCRIBED
+        for info in members[:limit]:
             name = member_name(info)
             with archive.open(info) as stream:
                 section = describe_stream(name, stream, info.file_size, limits, depth)
-            lines += ["", f"{heading} {name}", "", *section]
+            lines += ["", f"{'#' * (4 + depth)} {name}", "", *section]
+    if len(members) > limit:
+        lines += ["", f"Інші {len(members) - limit} файлів архіву не розбиралися."]
+    return lines
+
+
+def _members_table(members: list[zipfile.ZipInfo]) -> list[str]:
+    """Перелік файлів архіву: перші MEMBERS_LISTED, далі — скільки ще і скільки важать."""
+    shown = members[:MEMBERS_LISTED]
+    lines = [
+        f"ZIP, файлів: {len(members)}.",
+        "",
+        "| Файл | Розмір | Стиснуто |",
+        "| --- | ---: | ---: |",
+        *(
+            f"| `{cell(member_name(info))}` | {human_size(info.file_size)} "
+            f"| {human_size(info.compress_size)} |"
+            for info in shown
+        ),
+    ]
+    rest = members[MEMBERS_LISTED:]
+    if rest:
+        size = human_size(sum(info.file_size for info in rest))
+        lines.append(f"| … ще {len(rest)} файлів | {size} | |")
     return lines
