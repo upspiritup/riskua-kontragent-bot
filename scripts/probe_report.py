@@ -107,7 +107,9 @@ def coverage(count: int, complete: bool, consumed: int, total: int | None) -> st
 
 def table_section(stats: TableStats, consumed: int, total: int | None) -> list[str]:
     """Розділ звіту про CSV."""
-    delimiter = {"\t": "табуляція"}.get(stats.delimiter, f"«{stats.delimiter}»")
+    delimiter = _delimiter(stats.delimiter)
+    if stats.header_delimiter != stats.delimiter:
+        delimiter += f" (у заголовку — {_delimiter(stats.header_delimiter)})"
     lines = [
         f"CSV, кодування {stats.encoding}, роздільник {delimiter}, колонок: {len(stats.columns)}.",
         f"Рядків: {coverage(stats.rows, stats.complete, consumed, total)}.",
@@ -116,7 +118,13 @@ def table_section(stats: TableStats, consumed: int, total: int | None) -> list[s
         lines.append(f"Рядків з іншою кількістю полів: {number(stats.bad_rows)}.")
     if stats.error:
         lines.append(f"Розбір зупинився: {stats.error}.")
+    if stats.preview:
+        lines += ["", "Перші рядки даних, замасковано:", "", "```text", *stats.preview, "```"]
     return [*lines, "", *fields_table(zip(stats.columns, stats.fields, strict=True))]
+
+
+def _delimiter(value: str) -> str:
+    return "табуляція" if value == "\t" else f"«{value}»"
 
 
 def xml_section(stats: XmlStats, consumed: int, total: int | None) -> list[str]:

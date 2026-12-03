@@ -83,6 +83,15 @@ def test_table_section_has_summary_and_masked_rows():
     assert "`9999999999`" in report
 
 
+def test_table_section_names_both_delimiters_and_shows_masked_rows():
+    data = 'A;B\n"Іваненко","1"\n'.encode()
+    stats, consumed = scan_csv(io.BytesIO(data), max_rows=None)
+    report = "\n".join(table_section(stats, consumed, len(data)))
+    assert "роздільник «,» (у заголовку — «;»), колонок: 2." in report
+    assert "Перші рядки даних, замасковано:" in report
+    assert '"Аааааааа","9"' in report
+
+
 def test_xml_section_names_record_and_parent_elements():
     data = b"<DATA><R><NAME>A</NAME><LIST><ITEM>1</ITEM></LIST></R></DATA>"
     stats, consumed = scan_xml(io.BytesIO(data), max_records=None)

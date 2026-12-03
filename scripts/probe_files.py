@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import shutil
 import sys
+import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,8 +17,13 @@ from probe_stats import detect_encoding, scan_csv, scan_xml
 PREVIEW_SUFFIXES = frozenset({".xsd", ".txt", ".md"})
 PREVIEW_BYTES = 64 * 1024
 PREVIEW_LINES = 300
-# ZIP без позначки UTF-8 з Windows: імена файлів у cp866, а Python читає їх як cp437.
+# Ім'я файла в ZIP без цієї позначки Python читає як cp437.
 ZIP_UTF8_FLAG = 0x800
+# Архів в архіві розбираємо на один рівень углиб і лише такого розміру: так Держстат пакує
+# форми звітності, а глибше чи більше — уже схоже на «zip-бомбу».
+MAX_DEPTH = 1
+NESTED_LIMIT_BYTES = 2 * 1024**3
+COPY_CHUNK_BYTES = 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,13 +40,17 @@ def progress(text: str) -> None:
 
 
 def member_name(info: zipfile.ZipInfo) -> str:
-    """Ім'я файла в ZIP; архіви з Windows пишуть кирилицю в cp866 без позначки UTF-8."""
+    """Ім'я файла в ZIP без позначки UTF-8: насправді там UTF-8 або, з Windows, cp866."""
     if info.flag_bits & ZIP_UTF8_FLAG:
         return info.filename
     try:
-        return info.filename.encode("cp437").decode("cp866")
+        raw = info.filename.encode("cp437")
     except UnicodeError:
         return info.filename
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("cp866", errors="replace")
 
 
 def text_preview(data: bytes) -> list[str]:
@@ -50,9 +61,13 @@ def text_preview(data: bytes) -> list[str]:
     return ["```text", *shown, *more, "```"]
 
 
-def describe_stream(name: str, stream: IO[bytes], size: int, limits: Limits) -> list[str]:
-    """Розбір одного файла за розширенням."""
+def describe_stream(
+    name: str, stream: IO[bytes], size: int, limits: Limits, depth: int = 0
+) -> list[str]:
+    """Розбір одного файла за розширенням; depth — рівень вкладеності архівів."""
     suffix = Path(name).suffix.lower()
+    if suffix == ".zip" and depth < MAX_DEPTH and size <= NESTED_LIMIT_BYTES:
+        return _describe_nested(stream, limits, depth + 1)
     if suffix == ".xml":
         progress(f"розбираю {name} ({human_size(size)})…")
         xml_stats, consumed = scan_xml(stream, limits.max_records)
@@ -66,11 +81,21 @@ def describe_stream(name: str, stream: IO[bytes], size: int, limits: Limits) -> 
     return [f"Формат `{suffix or 'без розширення'}` не розбирається, розмір {human_size(size)}."]
 
 
-def describe_file(path: Path, limits: Limits) -> list[str]:
+def _describe_nested(stream: IO[bytes], limits: Limits, depth: int) -> list[str]:
+    """Архів усередині архіву: копія в тимчасовий файл і той самий розбір рівнем глибше."""
+    with tempfile.TemporaryDirectory(prefix="riskua-probe-") as folder:
+        path = Path(folder) / "nested.zip"
+        with path.open("wb") as file:
+            shutil.copyfileobj(stream, file, COPY_CHUNK_BYTES)
+        return describe_file(path, limits, depth)
+
+
+def describe_file(path: Path, limits: Limits, depth: int = 0) -> list[str]:
     """Розбір завантаженого файла: архів — кожен файл усередині."""
     if not zipfile.is_zipfile(path):
         with path.open("rb") as stream:
-            return describe_stream(path.name, stream, path.stat().st_size, limits)
+            return describe_stream(path.name, stream, path.stat().st_size, limits, depth)
+    heading = "#" * (4 + depth)
     with zipfile.ZipFile(path) as archive:
         members = [info for info in archive.infolist() if not info.is_dir()]
         lines = [
@@ -85,7 +110,8 @@ def describe_file(path: Path, limits: Limits) -> list[str]:
             ),
         ]
         for info in members:
+            name = member_name(info)
             with archive.open(info) as stream:
-                section = describe_stream(member_name(info), stream, info.file_size, limits)
-            lines += ["", f"#### {member_name(info)}", "", *section]
+                section = describe_stream(name, stream, info.file_size, limits, depth)
+            lines += ["", f"{heading} {name}", "", *section]
     return lines

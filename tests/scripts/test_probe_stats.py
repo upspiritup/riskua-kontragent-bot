@@ -15,6 +15,7 @@ from probe_stats import (
     kind_of,
     looks_personal,
     mask,
+    pick_data_delimiter,
     pick_delimiter,
     scan_csv,
     scan_xml,
@@ -158,6 +159,17 @@ def test_pick_delimiter(line, delimiter):
     assert pick_delimiter(line) == delimiter
 
 
+def test_data_delimiter_is_the_one_that_matches_header_columns():
+    lines = ['"ТОВ ""А""","40075815","Стягнення податків, зборів"', '"Б","","аліменти"']
+    assert pick_data_delimiter(lines, columns=3, fallback=";") == ","
+    assert pick_data_delimiter(["a;b;c"], columns=3, fallback=";") == ";"
+
+
+def test_data_delimiter_falls_back_to_header_one():
+    assert pick_data_delimiter([], columns=3, fallback=";") == ";"
+    assert pick_data_delimiter(["abc"], columns=3, fallback="|") == "|"
+
+
 def test_counting_reader_returns_head_then_rest():
     reader = CountingReader(b"abc", io.BytesIO(b"defgh"))
     buffered = io.BufferedReader(reader, 4)
@@ -185,6 +197,35 @@ def test_scan_csv_reads_cp1251_table():
     assert (code.seen, code.filled) == (3, 2)
     assert stats.fields[2].values == {"стягнення боргу": 2, "аліменти": 1}
     assert consumed == len(CSV_CP1251)
+
+
+DEBTORS = (
+    "DEBTOR_NAME;DEBTOR_CODE;VD_CAT\r\n"
+    '"ТОВ ""РОМАШКА №1""","40075815","Стягнення податків, зборів"\r\n'
+    '"Іваненко Петро Миколайович","","Стягнення аліментів"\r\n'
+    '"ПП ""ВОЛОШКА""","12345678","Стягнення податків, зборів"\r\n'
+).encode("cp1251")
+
+
+def test_scan_csv_reads_header_and_data_with_different_delimiters():
+    stats, _ = scan_csv(io.BytesIO(DEBTORS), max_rows=None)
+    assert (stats.header_delimiter, stats.delimiter) == (";", ",")
+    assert stats.columns == ["DEBTOR_NAME", "DEBTOR_CODE", "VD_CAT"]
+    assert (stats.rows, stats.bad_rows) == (3, 0)
+    assert stats.fields[0].values['ТОВ "РОМАШКА №1"'] == 1
+    assert stats.fields[2].values == {"Стягнення податків, зборів": 2, "Стягнення аліментів": 1}
+
+
+def test_scan_csv_preview_is_masked():
+    stats, _ = scan_csv(io.BytesIO(DEBTORS), max_rows=None)
+    assert stats.preview[1] == '"Аааааааа Ааааа Ааааааааааа","","Ааааааааа ааааааааа"'
+    assert len(stats.preview) == 3
+
+
+def test_scan_csv_masks_header_that_looks_like_data():
+    data = "Іваненко Петро;40075815\nПетренко Іван;12345678\n".encode()
+    stats, _ = scan_csv(io.BytesIO(data), max_rows=None)
+    assert stats.columns == ["Аааааааа Ааааа", "99999999"]
 
 
 def test_scan_csv_stops_at_max_rows():

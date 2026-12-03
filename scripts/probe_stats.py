@@ -31,6 +31,10 @@ SHAPES_SHOWN = 3
 SHAPE_LENGTH = 60
 CHUNK_BYTES = 1024 * 1024
 DELIMITERS = ";,\t|"
+# Скільки перших рядків даних брати, щоб вибрати роздільник; скільки з них показати у звіті.
+SNIFF_LINES = 200
+PREVIEW_ROWS = 3
+PREVIEW_LENGTH = 300
 # Найдовше поле CSV: у реєстрах трапляються довгі описи, а стандартна межа — 128 КБ.
 CSV_FIELD_LIMIT = 16 * 1024 * 1024
 
@@ -54,10 +58,10 @@ KINDS = (
 )
 
 
-def mask(value: str) -> str:
+def mask(value: str, limit: int = SHAPE_LENGTH) -> str:
     """Форма значення без самих даних: літери -> А/а (кирилиця) чи A/a (латиниця), цифри -> 9."""
-    shape = "".join(_shape(char) for char in value[:SHAPE_LENGTH])
-    return shape + ("…" if len(value) > SHAPE_LENGTH else "")
+    shape = "".join(_shape(char) for char in value[:limit])
+    return shape + ("…" if len(value) > limit else "")
 
 
 def _shape(char: str) -> str:
@@ -140,12 +144,14 @@ class FieldStats:
 
 @dataclass
 class TableStats:
-    """Результат розбору CSV."""
+    """Результат розбору CSV. Роздільник заголовка буває іншим, ніж у даних."""
 
     encoding: str
+    header_delimiter: str
     delimiter: str
     columns: list[str]
     fields: list[FieldStats]
+    preview: list[str] = field(default_factory=list)
     rows: int = 0
     bad_rows: int = 0
     complete: bool = True
@@ -211,22 +217,50 @@ def pick_delimiter(first_line: str) -> str:
     return best if first_line.count(best) else ","
 
 
+def pick_data_delimiter(lines: list[str], columns: int, fallback: str) -> str:
+    """Роздільник даних: за ним рядки найчастіше мають стільки полів, скільки в заголовку.
+
+    Буває, що заголовок розділено «;», а дані — «,» в лапках (реєстр боржників).
+    За рівного рахунку перевага роздільнику заголовка.
+    """
+
+    def matches(delimiter: str) -> int:
+        return sum(len(row) == columns for row in csv.reader(lines, delimiter=delimiter))
+
+    best = max(DELIMITERS, key=lambda delimiter: (matches(delimiter), delimiter == fallback))
+    return best if matches(best) else fallback
+
+
+def column_name(cell: str) -> str:
+    """Назва колонки; якщо файл без заголовка і там дані про людину — лише її форма."""
+    return mask(cell) if looks_personal(cell) else cell
+
+
 def scan_csv(stream: IO[bytes], max_rows: int | None) -> tuple[TableStats, int]:
     """Розбирає CSV потоком. Повертає статистику і скільки байтів прочитано."""
     head = stream.read(CHUNK_BYTES)
     encoding = detect_encoding(head)
+    lines = head.decode(encoding, errors="replace").splitlines()
+    # Останній рядок шматка може бути обрізаним, якщо файл довший за шматок.
+    sample = lines[1 : -1 if len(head) == CHUNK_BYTES else None][:SNIFF_LINES]
     reader_stream = CountingReader(head, stream)
     text = io.TextIOWrapper(
         io.BufferedReader(reader_stream, CHUNK_BYTES), encoding, errors="replace", newline=""
     )
-    first_line = head[:4096].decode(encoding, errors="replace").partition("\n")[0]
-    delimiter = pick_delimiter(first_line)
     csv.field_size_limit(CSV_FIELD_LIMIT)
-    rows = csv.reader(text, delimiter=delimiter)
-    columns = next(rows, [])
-    stats = TableStats(encoding, delimiter, columns, [FieldStats() for _ in columns])
+    header_delimiter = pick_delimiter(lines[0] if lines else "")
+    header = next(csv.reader([text.readline()], delimiter=header_delimiter), [])
+    delimiter = pick_data_delimiter(sample, len(header), header_delimiter)
+    stats = TableStats(
+        encoding,
+        header_delimiter,
+        delimiter,
+        [column_name(cell) for cell in header],
+        [FieldStats() for _ in header],
+        preview=[mask(line, PREVIEW_LENGTH) for line in sample[:PREVIEW_ROWS]],
+    )
     try:
-        _scan_rows(rows, stats, max_rows)
+        _scan_rows(csv.reader(text, delimiter=delimiter), stats, max_rows)
     except csv.Error as error:
         stats.complete, stats.error = False, f"рядок {stats.rows + 2}: {error}"
     return stats, reader_stream.consumed

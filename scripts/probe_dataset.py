@@ -92,7 +92,7 @@ TARGETS = (
 # Сайти, до яких звертатиметься бот: чи пускають вони сервер (частина .gov.ua закрита
 # для закордонних адрес) і чи потрібен ключ API.
 PROBE_URLS = (
-    "https://data.gov.ua/api/3/action/status_show",
+    "https://data.gov.ua/",
     "https://api-drs.nsdc.gov.ua/v2/subjects?subjectType=legal",
     "https://drs.nsdc.gov.ua/",
     "https://public.api.openprocurement.org/api/2.5/tenders?limit=1",

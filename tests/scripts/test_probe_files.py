@@ -15,6 +15,11 @@ def test_member_name_fixes_cp866_names_from_windows_archives():
     assert member_name(info) == "Опис структури.txt"
 
 
+def test_member_name_reads_utf8_names_without_flag():
+    info = zipfile.ZipInfo("Рік_2024.csv".encode().decode("cp437"))
+    assert member_name(info) == "Рік_2024.csv"
+
+
 def test_member_name_keeps_utf8_names():
     info = zipfile.ZipInfo("Опис.txt")
     info.flag_bits |= 0x800
@@ -59,3 +64,31 @@ def test_describe_file_reads_plain_csv(tmp_path):
     path = tmp_path / "data.csv"
     path.write_bytes(b"a,b\n1,2\n")
     assert "Рядків: 1 (прочитано весь файл)." in describe_file(path, LIMITS)
+
+
+def zip_bytes(files: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def test_describe_file_opens_archive_inside_archive(tmp_path):
+    inner = zip_bytes({"form.csv": b"EDRPOU;LINE\n40075815;1000\n"})
+    path = tmp_path / "year.zip"
+    path.write_bytes(zip_bytes({"S0100115.zip": inner}))
+    report = "\n".join(describe_file(path, LIMITS))
+    assert "#### S0100115.zip" in report
+    assert "##### form.csv" in report
+    assert "Рядків: 1 (прочитано весь файл)." in report
+
+
+def test_archives_are_opened_one_level_deep_only(tmp_path):
+    innermost = zip_bytes({"form.csv": b"a;b\n1;2\n"})
+    path = tmp_path / "year.zip"
+    path.write_bytes(zip_bytes({"level1.zip": zip_bytes({"level2.zip": innermost})}))
+    report = "\n".join(describe_file(path, LIMITS))
+    assert "##### level2.zip" in report
+    assert "Формат `.zip` не розбирається" in report
+    assert "form.csv" not in report
