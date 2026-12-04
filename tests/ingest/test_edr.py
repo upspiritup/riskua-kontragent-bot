@@ -117,7 +117,11 @@ def test_founders_and_links(persons):
         "Україна",
     )
     assert person["contribution"] == Decimal("6000.00")
-    assert (company["code"], company["contribution"]) == ("87654321", Decimal("10000000.00"))
+    assert (company["code"], company["country"], company["contribution"]) == (
+        "87654321",
+        "Україна",
+        Decimal("10000000.00"),
+    )
     links = {p["role"]: (p["name"], p["code"], p["raw"]) for p in persons if p["raw"] is None}
     assert links == {
         "assignee": ('ТОВ "НАСТУПНИК"', "45678901", None),
@@ -125,11 +129,54 @@ def test_founders_and_links(persons):
     }
 
 
-def test_parse_person_beneficiary():
-    known = parse_person("beneficiary", "ПРИКЛАД П. П.; громадянство: Польща; прямий вплив; 25,5 %")
-    absent = parse_person("beneficiary", "Причина відсутності: засновники - юридичні особи")
-    assert known == ("ПРИКЛАД П. П.", None, None, "Польща", Decimal("25.5"), None)
-    assert absent == (None, None, None, None, None, None)
+def test_beneficiaries_in_sample(persons):
+    known, absent = (p for p in persons if p["role"] == "beneficiary")
+    assert (known["country"], known["share_percent"]) == ("Україна", Decimal("60"))
+    assert (absent["name"], absent["share_percent"]) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "ПРИКЛАД П. П.; громадянство: Польща; Прямий вирішальний вплив; відсоток частки - 25.5",
+            ("ПРИКЛАД П. П.", None, None, "Польща", Decimal("25.5"), None),
+        ),
+        (
+            "ПРИКЛАД П.; громадянство: Україна; Непрямий вирішальний вплив;"
+            " відсоток частки (непрямий вплив) - 99,99",
+            ("ПРИКЛАД П.", None, None, "Україна", Decimal("99.99"), None),
+        ),
+        (
+            "причина відсутності: Відсутні фізичні особи, які відповідають статусу",
+            (None, None, None, None, None, None),
+        ),
+    ],
+)
+def test_parse_person_beneficiary(raw, expected):
+    assert parse_person("beneficiary", raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "ПРИКЛАД П. П.; громадянство: Україна; розмір частки - 1000,00 грн.",
+            ("ПРИКЛАД П. П.", None, None, "Україна", None, Decimal("1000.00")),
+        ),
+        (
+            'ТОВ "ПРИКЛАД"; 01234567; резиденство: Кіпр; розмір частки - 0,50 грн.',
+            ('ТОВ "ПРИКЛАД"', "01234567", None, "Кіпр", None, Decimal("0.50")),
+        ),
+        (
+            'ТОВ "ПРИКЛАД"; 01234567; резиденство: Україна',
+            ('ТОВ "ПРИКЛАД"', "01234567", None, "Україна", None, None),
+        ),
+        ("ПРИКЛАД П.; громадянство: Україна", ("ПРИКЛАД П.", None, None, "Україна", None, None)),
+    ],
+)
+def test_parse_person_founder(raw, expected):
+    assert parse_person("founder", raw) == expected
 
 
 def test_parse_person_signer_and_member():
@@ -144,7 +191,7 @@ def test_parse_person_signer_and_member():
 
 
 def test_founder_code_is_not_taken_from_tax_number_or_sum():
-    person = parse_person("founder", "ОСОБА; 1234567890; розмір внеску - 12345678,00 грн.")
+    person = parse_person("founder", "ОСОБА; 1234567890; розмір частки - 12345678,00 грн.")
     assert person[1] is None
     assert person[5] == Decimal("12345678.00")
 

@@ -36,10 +36,15 @@ DATE_PATTERN = re.compile(r"(\d{2})\.(\d{2})\.(\d{4})")
 # Код юрособи — рівно 8 цифр окремо: 10 цифр — податковий номер людини, а 8 цифр із комою
 # далі — сума внеску.
 CODE_PATTERN = re.compile(r"(?<![\d.,])\d{8}(?![\d]|[.,]\d)")
+# Формати — за першим повним завантаженням (docs/sources/edr.md, «Як записано осіб»):
+# засновник «…; розмір частки - 1000,00 грн.», бенефіціар «…; відсоток частки - 25.5» або
+# «…; відсоток частки (непрямий вплив) - 25.5»; юрособа-засновник — «резиденство:» (так у реєстрі).
 NUMBER = r"(\d[\d\s]*(?:[.,]\d+)?)"
-SHARE_PATTERN = re.compile(rf"{NUMBER}\s*%")
-CONTRIBUTION_PATTERN = re.compile(rf"внеску\D*?{NUMBER}", re.IGNORECASE)
-COUNTRY_PATTERN = re.compile(r"(?:громадянство|країна[^:;]*):\s*([^;]+)", re.IGNORECASE)
+SHARE_PATTERN = re.compile(rf"відсоток частки[^;\d]*-\s*{NUMBER}", re.IGNORECASE)
+CONTRIBUTION_PATTERN = re.compile(rf"розмір (?:частки|внеску)\D*?{NUMBER}", re.IGNORECASE)
+COUNTRY_PATTERN = re.compile(
+    r"(?:громадянство|резиденство|резидентство|країна[^:;]*):\s*([^;]+)", re.IGNORECASE
+)
 
 COMPANIES = Table.of(
     "companies",
@@ -162,8 +167,8 @@ def parse_person(role: str, raw: str) -> Person:
     code = CODE_PATTERN.search(";".join(parts[1:])) if role == "founder" else None
     position = parts[1] if role == "member" and len(parts) > 1 else None
     country = COUNTRY_PATTERN.search(raw)
-    share = SHARE_PATTERN.search(raw)
-    contribution = CONTRIBUTION_PATTERN.search(raw)
+    share = SHARE_PATTERN.search(raw) if role == "beneficiary" else None
+    contribution = CONTRIBUTION_PATTERN.search(raw) if role == "founder" else None
     return (
         name or None,
         code[0] if code else None,
