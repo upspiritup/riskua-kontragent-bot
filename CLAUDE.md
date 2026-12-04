@@ -41,7 +41,7 @@ python scripts/check.py --all    # плюс тести з PostgreSQL
   `tests/domain/rules/test_debts.py`. Тести `config.py`, `clock.py`, `logs.py` — у `tests/core/`,
   тести скриптів перевірки — у `tests/scripts/`, зразки файлів джерел — у `tests/fixtures/<набір>/`.
 - Тест, якому потрібна база, має позначку `@pytest.mark.db` і фікстуру `database_url`
-  (окрема схема на тест, `tests/db/conftest.py`). Тест зі справжньою мережею — `@pytest.mark.net`,
+  (окрема схема на тест, `tests/conftest.py`). Тест зі справжньою мережею — `@pytest.mark.net`,
   `check.py` його не запускає.
 - Змінні середовища нової версії мають префікс `RISKUA_` і читаються лише в `riskua/config.py`.
 
