@@ -1,0 +1,63 @@
+"""Завантаження набору в базу; запускає cron на сервері.
+
+    python -m riskua.ingest run edr [--workdir ПАПКА]
+
+Код виходу: 0 — завантажено або файл не змінився; 1 — збій; 2 — рядків замало, таблиці
+не підмінено (потрібна увага людини).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import logging
+import sys
+import tempfile
+from collections.abc import Sequence
+from pathlib import Path
+
+from riskua.config import load_settings
+from riskua.db.datasets import RunResult
+from riskua.http.client import HttpClient
+from riskua.ingest.base import Context, Dataset, run
+from riskua.ingest.edr import EDR
+from riskua.logs import setup_logging
+
+DATASETS = {dataset.key: dataset for dataset in (EDR,)}
+EXIT_CODES = {"loaded": 0, "unchanged": 0, "rejected": 2}
+# Стала назва: під python -m модуль називається __main__, а в журналі потрібна справжня.
+log = logging.getLogger("riskua.ingest")
+
+
+async def _run(dataset: Dataset, database_url: str, workdir: Path, contact: str) -> RunResult:
+    async with HttpClient(contact) as http:
+        return await run(dataset, Context(database_url, workdir, http))
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Завантаження набору даних у базу RiskUA.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    run_parser = commands.add_parser("run", help="завантажити набір, якщо файл змінився")
+    run_parser.add_argument("dataset", choices=sorted(DATASETS))
+    run_parser.add_argument(
+        "--workdir",
+        type=Path,
+        default=Path(tempfile.gettempdir()) / "riskua-ingest",
+        help="куди завантажувати файл (типово — тимчасова папка системи)",
+    )
+    args = parser.parse_args(argv)
+    settings = load_settings()
+    setup_logging(settings.log_level)
+    dataset = DATASETS[args.dataset]
+    try:
+        result = asyncio.run(
+            _run(dataset, settings.require_database_url(), args.workdir, settings.contact)
+        )
+    except Exception:
+        log.exception("ingest_failed", extra={"dataset": dataset.key})
+        return 1
+    return EXIT_CODES.get(result.status, 1)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

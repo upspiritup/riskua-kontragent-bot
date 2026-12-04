@@ -1,0 +1,113 @@
+"""Тести riskua/ingest/__main__.py: повний запуск ЄДР на синтетичному зразку і коди виходу."""
+
+from __future__ import annotations
+
+import functools
+import io
+import zipfile
+from pathlib import Path
+
+import httpx
+import psycopg
+import pytest
+from psycopg import sql
+
+from riskua.db.migrate import apply_pending, discover
+from riskua.http.client import HttpClient
+from riskua.ingest import __main__ as cli
+from riskua.ingest.base import CKAN_PACKAGE
+
+SAMPLE = Path(__file__).parents[1] / "fixtures" / "edr" / "UO_sample.xml"
+ZIP_URL = "https://data.gov.ua/files/UO.zip"
+
+
+def archive(xml: bytes) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as file:
+        file.writestr("UO.xml", xml)
+    return buffer.getvalue()
+
+
+def first_subject_only(xml: bytes) -> bytes:
+    """Зразок, у якому лишився один запис: так виглядав би обрізаний файл."""
+    head, _, _ = xml.partition(b"</SUBJECT>")
+    return head + b"</SUBJECT>\n</DATA>\n"
+
+
+class Site:
+    """Метадані набору ЄДР і архів UO.zip; None — архіву немає (404)."""
+
+    def __init__(self) -> None:
+        self.body: bytes | None = None
+        self.fingerprint = ""
+
+    def publish(self, body: bytes | None, fingerprint: str) -> None:
+        self.body, self.fingerprint = body, fingerprint
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if str(request.url).startswith(CKAN_PACKAGE):
+            resource = {"name": "UO.zip", "url": ZIP_URL, "file_hash_sum": self.fingerprint}
+            return httpx.Response(200, json={"result": {"resources": [resource]}})
+        if str(request.url) == ZIP_URL and self.body is not None:
+            return httpx.Response(200, content=self.body)
+        return httpx.Response(404)
+
+
+@pytest.fixture
+def site(monkeypatch, database_url, tmp_path) -> Site:
+    """Запуск main() без мережі: HttpClient ходить на підробний сайт, база — тестова схема."""
+    with psycopg.connect(database_url, autocommit=True) as conn:
+        apply_pending(conn, discover())
+    site = Site()
+    transport = httpx.MockTransport(site)
+    monkeypatch.setattr(cli, "HttpClient", functools.partial(HttpClient, transport=transport))
+    monkeypatch.setattr(cli, "setup_logging", lambda level: None)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RISKUA_DATABASE_URL", database_url)
+    return site
+
+
+def ingest(tmp_path: Path) -> int:
+    return cli.main(["run", "edr", "--workdir", str(tmp_path / "work")])
+
+
+def count(database_url: str, table: str) -> int:
+    with psycopg.connect(database_url) as conn:
+        query = sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table))
+        return conn.execute(query).fetchall()[0][0]
+
+
+@pytest.mark.db
+def test_edr_is_loaded_then_unchanged(site, database_url, tmp_path):
+    site.publish(archive(SAMPLE.read_bytes()), "hash-1")
+    assert ingest(tmp_path) == 0
+    assert count(database_url, "companies") == 3
+    assert count(database_url, "company_persons") == 9
+    with psycopg.connect(database_url) as conn:
+        edrpou, capital = conn.execute(
+            "SELECT edrpou, authorized_capital FROM companies WHERE record = 1001"
+        ).fetchall()[0]
+    assert (edrpou, str(capital)) == ("01234567", "10000000.00")
+    assert ingest(tmp_path) == 0
+    assert count(database_url, "dataset_runs") == 2
+
+
+@pytest.mark.db
+def test_truncated_file_exits_with_two(site, database_url, tmp_path):
+    site.publish(archive(SAMPLE.read_bytes()), "hash-1")
+    ingest(tmp_path)
+    site.publish(archive(first_subject_only(SAMPLE.read_bytes())), "hash-2")
+    assert ingest(tmp_path) == 2
+    assert count(database_url, "companies") == 3
+
+
+@pytest.mark.db
+def test_failure_exits_with_one(site, tmp_path):
+    site.publish(None, "hash-1")
+    assert ingest(tmp_path) == 1
+
+
+def test_unknown_dataset_is_rejected(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["run", "nope"])
+    assert "edr" in capsys.readouterr().err

@@ -87,3 +87,22 @@
   `BANKRUPTCY_READJUSTMENT_INFO` і стан «порушено справу про банкрутство».
 - ПІБ засновників, бенефіціарів і керівників — відкриті відомості реєстру. Вони потрібні для
   групи «Хто за цим стоїть», але в журнал не потрапляють (правила, розділ 11).
+
+## Завантаження (завдання 1.3б)
+
+`python -m riskua.ingest run edr` (у Docker — `docker compose run --rm ingest edr`) бере
+найновіший ресурс `UO.zip` з метаданих набору і завантажує його, лише якщо файл змінився.
+Куди лягають поля:
+
+| Таблиця | Поля файла |
+| --- | --- |
+| `companies` | `RECORD`, `EDRPOU`, `NAME`, `SHORT_NAME`, `OPF`, `STAN`, дата з `REGISTRATION`, `AUTHORIZED_CAPITAL`, `TERMINATED_INFO`, `TERMINATION_STARTED_INFO/OP_DATE`, `REASON`, `BANKRUPTCY_READJUSTMENT_INFO/OP_DATE`, `SBJ_STATE`, найновіший облік у реєстрі платників податків з `EXCHANGE_DATA` |
+| `company_persons` | `FOUNDER`, `BENEFICIARY`, `SIGNER`, `MEMBER` (сирий текст і розібране), `PREDECESSOR` і `ASSIGNEE` (`NAME`, `CODE`) |
+
+Не завантажуються: `STATUTE`, `SUPERIOR_MANAGEMENT`, `EXECUTIVE_POWER`, `BRANCHES`,
+`TERMINATION_CANCEL_INFO` і облік у реєстрі платників єдиного внеску — для сигналів етапу 1
+вони не потрібні. Додати поле — нова міграція і рядок у `ingest/edr.py`.
+
+Що перевірити після першого повного завантаження на сервері: скільки записів пропущено
+(`edr_parsed` у журналі), чи унікальні `RECORD` і `EDRPOU`, скільки кодів із 9–10 цифр,
+яка частка засновників і бенефіціарів розібралася (`name`, `code`, `share_percent` не `NULL`).
