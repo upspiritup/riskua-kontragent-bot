@@ -3,6 +3,7 @@
 #   docker compose up -d --build    зібрати й запустити все
 #   docker compose up -d db         лише база (для розробки і check.py --all)
 #   docker compose logs -f bot      журнал бота
+#   docker compose run --rm ingest edr   завантажити набір (ЄДР) у базу
 #
 # POSTGRES_PASSWORD і RISKUA_BOT_TOKEN беруться з файла .env поруч (див. .env.example).
 
@@ -64,6 +65,20 @@ services:
     environment:
       <<: *environment
       RISKUA_BOT_TOKEN: ${RISKUA_BOT_TOKEN:?задайте RISKUA_BOT_TOKEN у .env}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # Завантаження набору в базу; профіль ingest не дає `up` запускати його разом із ботом.
+  #   docker compose run --rm ingest edr
+  ingest:
+    <<: *app
+    entrypoint: ["python", "-m", "riskua.ingest", "run"]
+    command: ["edr"]
+    profiles: ["ingest"]
+    restart: "no"
+    environment:
+      <<: *environment
     depends_on:
       migrate:
         condition: service_completed_successfully

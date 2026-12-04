@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<!-- Синтетичний зразок UO.xml для тестів: структура як у docs/sources/edr.md, усі назви, імена й коди вигадані. -->
+<DATA>
+<SUBJECT>
+<RECORD>1001</RECORD>
+<EDRPOU>1234567</EDRPOU>
+<NAME>ТОВАРИСТВО З ОБМЕЖЕНОЮ ВІДПОВІДАЛЬНІСТЮ "ТЕСТОВИЙ ПРИКЛАД"</NAME>
+<SHORT_NAME>ТОВ "ТЕСТОВИЙ ПРИКЛАД"</SHORT_NAME>
+<OPF>Товариство з обмеженою відповідальністю</OPF>
+<STAN>зареєстровано</STAN>
+<REGISTRATION>05.03.2015; 05.03.2015; 1000000000000000001</REGISTRATION>
+<AUTHORIZED_CAPITAL>10 000 000,00</AUTHORIZED_CAPITAL>
+<STATUTE>діє на підставі установчих документів, затверджених засновниками (учасниками)</STATUTE>
+<FOUNDERS>
+<FOUNDER>ВИГАДАНЕНКО ІВАН ІВАНОВИЧ; громадянство: Україна; розмір частки - 6000,00 грн.</FOUNDER>
+<FOUNDER>ТОВ "ПРИКЛАД-ХОЛДИНГ"; 87654321; резиденство: Україна; розмір частки - 10000000,00 грн.</FOUNDER>
+</FOUNDERS>
+<BENEFICIARIES>
+<BENEFICIARY>ВИГАДАНЕНКО ІВАН ІВАНОВИЧ; громадянство: Україна; Непрямий вирішальний вплив; відсоток частки (непрямий вплив) - 60</BENEFICIARY>
+</BENEFICIARIES>
+<SIGNERS>
+<SIGNER>ПРИКЛАДЕНКО-ТЕСТЕНКО ОЛЕНА ПЕТРІВНА - керівник</SIGNER>
+<SIGNER>ТЕСТОВА ГАННА - підписант</SIGNER>
+</SIGNERS>
+<EXCHANGE_DATA>
+<EXCHANGE_ANSWER><TAX_PAYER_TYPE>Реєстр платників податків</TAX_PAYER_TYPE><START_DATE>01.02.2010</START_DATE><START_NUM>1</START_NUM><END_DATE>01.02.2014</END_DATE><END_NUM>2</END_NUM></EXCHANGE_ANSWER>
+<EXCHANGE_ANSWER><TAX_PAYER_TYPE>Реєстр платників податків</TAX_PAYER_TYPE><START_DATE>06.03.2015</START_DATE><START_NUM>3</START_NUM><END_DATE></END_DATE><END_NUM></END_NUM></EXCHANGE_ANSWER>
+<EXCHANGE_ANSWER><TAX_PAYER_TYPE>Реєстр платників єдиного внеску</TAX_PAYER_TYPE><START_DATE>07.03.2015</START_DATE><START_NUM>4</START_NUM><END_DATE>01.01.2020</END_DATE><END_NUM>5</END_NUM></EXCHANGE_ANSWER>
+</EXCHANGE_DATA>
+<BRANCHES>
+<BRANCH><CODE>23456789</CODE><NAME>ФІЛІЯ ТЕСТОВОГО ПРИКЛАДУ</NAME><SIGNER>ТЕСТОВИЙ ПЕТРО</SIGNER><CREATE_DATE>01.01.2016</CREATE_DATE>
+<EXCHANGE_DATA><EXCHANGE_ANSWER><TAX_PAYER_TYPE>Реєстр платників податків</TAX_PAYER_TYPE><START_DATE>02.01.2016</START_DATE><END_DATE>03.03.2023</END_DATE></EXCHANGE_ANSWER></EXCHANGE_DATA>
+</BRANCH>
+</BRANCHES>
+</SUBJECT>
+<SUBJECT>
+<RECORD>1002</RECORD>
+<EDRPOU>34567890</EDRPOU>
+<NAME>ПРИВАТНЕ ПІДПРИЄМСТВО "ВИГАДКА"</NAME>
+<OPF>Приватне підприємство</OPF>
+<STAN>в стані припинення</STAN>
+<REGISTRATION>11.11.2021; 11.11.2021; 1000000000000000002</REGISTRATION>
+<AUTHORIZED_CAPITAL>1,00</AUTHORIZED_CAPITAL>
+<BENEFICIARIES>
+<BENEFICIARY>причина відсутності: Відсутні фізичні особи, які відповідають статусу кінцевого бенефіціарного власника юридичної особи</BENEFICIARY>
+</BENEFICIARIES>
+<TERMINATION_STARTED_INFO>
+<OP_DATE>20.05.2024</OP_DATE>
+<REASON>Рішення засновників (учасників) юридичної особи або уповноваженого ними органу</REASON>
+<SBJ_STATE>в стані припинення</SBJ_STATE>
+<SIGNER_NAME>ТЕСТЕНКО ЛІКВІДАТОР</SIGNER_NAME>
+<CREDITOR_REQ_END_DATE>20.07.2024</CREDITOR_REQ_END_DATE>
+</TERMINATION_STARTED_INFO>
+<ASSIGNEES>
+<ASSIGNEE><NAME>ТОВ "НАСТУПНИК"</NAME><CODE>45678901</CODE></ASSIGNEE>
+</ASSIGNEES>
+</SUBJECT>
+<SUBJECT>
+<RECORD>1003</RECORD>
+<EDRPOU>4567</EDRPOU>
+<NAME>АКЦІОНЕРНЕ ТОВАРИСТВО "ТЕСТ-БАНКРУТ"</NAME>
+<OPF>Акціонерне товариство</OPF>
+<STAN>припинено</STAN>
+<REGISTRATION>31.12.1999</REGISTRATION>
+<AUTHORIZED_CAPITAL>не вказано</AUTHORIZED_CAPITAL>
+<MEMBERS>
+<MEMBER>СИДОРЕНКО ТЕСТ; голова правління</MEMBER>
+</MEMBERS>
+<TERMINATED_INFO>12.01.2020; 1234; Визнання юридичної особи банкрутом</TERMINATED_INFO>
+<BANKRUPTCY_READJUSTMENT_INFO>
+<OP_DATE>01.06.2018</OP_DATE>
+<REASON>Відкриття провадження у справі про банкрутство</REASON>
+<SBJ_STATE>порушено справу про банкрутство</SBJ_STATE>
+</BANKRUPTCY_READJUSTMENT_INFO>
+<PREDECESSORS>
+<PREDECESSOR><NAME>ВАТ "ПОПЕРЕДНИК"</NAME><CODE>567890</CODE></PREDECESSOR>
+</PREDECESSORS>
+</SUBJECT>
+<SUBJECT>
+<RECORD>1004</RECORD>
+<EDRPOU></EDRPOU>
+<NAME>ЗАПИС БЕЗ КОДУ</NAME>
+<STAN>зареєстровано</STAN>
+</SUBJECT>
+</DATA>
