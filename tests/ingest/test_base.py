@@ -1,0 +1,266 @@
+"""Тести riskua/ingest/base.py і riskua/db/datasets.py: алгоритм завантаження набору.
+
+Набір підробний — текстовий файл «код;сума;мітки» у дві таблиці, сервер — httpx.MockTransport.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+import psycopg
+import pytest
+
+from riskua.db.datasets import Table
+from riskua.db.migrate import apply_pending, discover
+from riskua.http.client import HttpClient, SourceUnavailableError
+from riskua.ingest import base
+from riskua.ingest.base import (
+    CKAN_PACKAGE,
+    Context,
+    Dataset,
+    IngestError,
+    Row,
+    find_resource,
+    parse_ckan_time,
+    pick_resource,
+    require_free_space,
+    run,
+)
+
+CONTACT = "mailto:test@example.com"
+FILE_URL = "https://data.gov.ua/files/items.txt"
+ITEMS = Table.of("items", "code amount")
+TAGS = Table.of("item_tags", "code tag")
+SCHEMA = """
+    CREATE TABLE items (code text PRIMARY KEY, amount integer NOT NULL);
+    CREATE TABLE item_tags (code text NOT NULL, tag text NOT NULL);
+"""
+
+
+def parse_items(path: Path) -> Iterator[Row]:
+    """Рядок «код;сума;мітка,мітка» -> items і item_tags; нерозбірна сума — ValueError."""
+    for line in path.read_text(encoding="utf-8").splitlines():
+        code, amount, tags = line.split(";")
+        yield ITEMS.name, (code, int(amount))
+        for tag in filter(None, tags.split(",")):
+            yield TAGS.name, (code, tag)
+
+
+SAMPLE = Dataset("sample", "package-1", "items.txt", (ITEMS, TAGS), parse_items)
+
+
+def lines(count: int) -> bytes:
+    return "".join(f"c{i};{i};t{i},x\n" for i in range(count)).encode()
+
+
+class Site:
+    """data.gov.ua у мініатюрі: метадані набору й один файл; запити запам'ятовує."""
+
+    def __init__(self) -> None:
+        self.resources: list[dict] = []
+        self.body: bytes | None = None
+        self.paths: list[str] = []
+
+    def publish(self, body: bytes | None, fingerprint: str) -> None:
+        self.body = body
+        self.resources = [
+            {"name": "data.csv", "url": "https://data.gov.ua/files/other.csv"},
+            {
+                "name": "ITEMS.TXT",
+                "url": FILE_URL,
+                "last_modified": "2026-11-10T12:00:00",
+                "file_hash_sum": fingerprint,
+            },
+        ]
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.paths.append(request.url.path)
+        if str(request.url).startswith(CKAN_PACKAGE):
+            return httpx.Response(200, json={"result": {"resources": self.resources}})
+        if str(request.url) == FILE_URL and self.body is not None:
+            return httpx.Response(200, content=self.body)
+        return httpx.Response(404)
+
+
+@pytest.fixture
+def site() -> Site:
+    return Site()
+
+
+@pytest.fixture
+def database(database_url) -> str:
+    with psycopg.connect(database_url, autocommit=True) as conn:
+        apply_pending(conn, discover())
+        conn.execute(SCHEMA)
+    return database_url
+
+
+def load(site: Site, database_url: str, workdir: Path, dataset: Dataset = SAMPLE):
+    async def go():
+        async with HttpClient(CONTACT, transport=httpx.MockTransport(site)) as http:
+            return await run(dataset, Context(database_url, workdir, http))
+
+    return asyncio.run(go())
+
+
+def query(database_url: str, sql: str) -> list[tuple]:
+    with psycopg.connect(database_url) as conn:
+        return conn.execute(sql).fetchall()
+
+
+def test_pick_resource_takes_newest_with_that_name():
+    package = {
+        "resources": [
+            {"name": "UO.zip", "url": "https://x/old", "last_modified": "2026-10-01T00:00:00"},
+            {"name": "UO.zip", "url": "https://x/new", "created": "2026-11-10T00:00:00"},
+            {"name": "FOP.zip", "url": "https://x/fop", "last_modified": "2026-12-01T00:00:00"},
+            {"name": "UO.zip", "url": "https://x/undated"},
+            {"name": "UO.zip", "url": ""},
+        ]
+    }
+    resource = pick_resource(package, "uo.zip")
+    assert resource.url == "https://x/new"
+    assert resource.modified == datetime(2026, 11, 10, tzinfo=UTC)
+    # Хеша в метаданих немає: той самий файл — та сама адреса і дата.
+    assert resource.fingerprint == "https://x/new|2026-11-10 00:00:00+00:00"
+
+
+def test_pick_resource_without_match_raises():
+    with pytest.raises(IngestError, match="resource_not_found"):
+        pick_resource({"resources": [{"name": "FOP.zip", "url": "https://x"}]}, "UO.zip")
+    with pytest.raises(IngestError):
+        pick_resource({}, "UO.zip")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("2026-11-10T12:00:00", datetime(2026, 11, 10, 12, tzinfo=UTC)),
+        ("2026-11-10T12:00:00+02:00", datetime(2026, 11, 10, 10, tzinfo=UTC)),
+        ("вчора", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_parse_ckan_time(value, expected):
+    assert parse_ckan_time(value) == expected
+
+
+def test_missing_package_raises(site):
+    async def go():
+        async with HttpClient(
+            CONTACT, transport=httpx.MockTransport(lambda r: httpx.Response(404))
+        ) as http:
+            await find_resource(http, SAMPLE)
+
+    with pytest.raises(IngestError, match="package_not_found"):
+        asyncio.run(go())
+
+
+def test_low_disk_stops_the_run(tmp_path):
+    require_free_space(tmp_path, minimum=1)
+    with pytest.raises(IngestError, match="low_disk"):
+        require_free_space(tmp_path, minimum=1 << 62)
+
+
+def test_peak_memory_is_measured():
+    assert base.peak_memory_mb() > 0
+
+
+@pytest.mark.db
+def test_first_run_loads_both_tables(site, database, tmp_path):
+    site.publish(lines(3), "hash-1")
+    result = load(site, database, tmp_path)
+    assert (result.status, result.row_count, result.source_hash) == ("loaded", 3, "hash-1")
+    assert query(database, "SELECT code, amount FROM items ORDER BY code") == [
+        ("c0", 0),
+        ("c1", 1),
+        ("c2", 2),
+    ]
+    assert query(database, "SELECT count(*) FROM item_tags") == [(6,)]
+    runs = query(
+        database, "SELECT status, row_count, source_url, source_modified_at FROM dataset_runs"
+    )
+    assert runs == [("loaded", 3, FILE_URL, datetime(2026, 11, 10, 12, tzinfo=UTC))]
+    assert list(tmp_path.iterdir()) == []
+    assert query(database, "SELECT to_regclass('items_load')") == [(None,)]
+
+
+@pytest.mark.db
+def test_unchanged_file_is_not_downloaded(site, database, tmp_path):
+    site.publish(lines(3), "hash-1")
+    load(site, database, tmp_path)
+    site.paths.clear()
+    result = load(site, database, tmp_path)
+    assert result.status == "unchanged"
+    assert site.paths == ["/api/3/action/package_show"]
+    statuses = query(database, "SELECT status FROM dataset_runs ORDER BY id")
+    assert statuses == [("loaded",), ("unchanged",)]
+
+
+@pytest.mark.db
+def test_sharp_drop_in_rows_keeps_old_tables(site, database, tmp_path):
+    site.publish(lines(10), "hash-1")
+    load(site, database, tmp_path)
+    site.publish(lines(8), "hash-2")
+    result = load(site, database, tmp_path)
+    assert (result.status, result.row_count) == ("rejected", 8)
+    assert query(database, "SELECT count(*) FROM items") == [(10,)]
+    assert query(database, "SELECT to_regclass('item_tags_load')") == [(None,)]
+    # Відхилений файл лишається на диску, щоб було що роздивитися.
+    assert [path.name for path in tmp_path.iterdir()] == ["sample-items.txt"]
+
+
+@pytest.mark.db
+def test_ninety_percent_is_enough_to_replace(site, database, tmp_path):
+    site.publish(lines(10), "hash-1")
+    load(site, database, tmp_path)
+    site.publish(lines(9), "hash-2")
+    assert load(site, database, tmp_path).status == "loaded"
+    assert query(database, "SELECT count(*) FROM items") == [(9,)]
+    assert query(database, "SELECT count(*) FROM item_tags") == [(18,)]
+
+
+@pytest.mark.db
+def test_empty_first_file_is_rejected(site, database, tmp_path):
+    site.publish(b"", "hash-1")
+    assert load(site, database, tmp_path).status == "rejected"
+    assert query(database, "SELECT count(*) FROM items") == [(0,)]
+
+
+@pytest.mark.db
+def test_download_failure_is_recorded(site, database, tmp_path):
+    site.publish(None, "hash-1")
+    with pytest.raises(SourceUnavailableError):
+        load(site, database, tmp_path)
+    assert query(database, "SELECT status, error FROM dataset_runs") == [
+        ("failed", "SourceUnavailableError: data.gov.ua: http_404")
+    ]
+
+
+@pytest.mark.db
+def test_parse_error_keeps_old_data(site, database, tmp_path):
+    site.publish(lines(3), "hash-1")
+    load(site, database, tmp_path)
+    site.publish(lines(3) + b"c9;not-a-number;\n", "hash-2")
+    with pytest.raises(ValueError, match="not-a-number"):
+        load(site, database, tmp_path)
+    assert query(database, "SELECT count(*) FROM items") == [(3,)]
+    assert query(database, "SELECT to_regclass('items_load')") == [(None,)]
+    statuses = query(database, "SELECT status FROM dataset_runs ORDER BY id")
+    assert statuses == [("loaded",), ("failed",)]
+
+
+@pytest.mark.db
+def test_duplicate_key_fails_without_touching_tables(site, database, tmp_path):
+    site.publish(lines(3), "hash-1")
+    load(site, database, tmp_path)
+    site.publish(lines(3) + b"c0;7;\n", "hash-2")
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        load(site, database, tmp_path)
+    assert query(database, "SELECT amount FROM items WHERE code = 'c0'") == [(0,)]
+    assert query(database, "SELECT count(*) FROM item_tags") == [(6,)]

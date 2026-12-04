@@ -202,7 +202,8 @@ Docker Compose, cron на сервері. Без Redis, Celery та ORM.
 | 1.1 | Каркас `riskua/`, `docker-compose.yml`, міграції, `config.py`; файли перевірки з правил проєкту: `pyproject.toml`, `scripts/`, `CLAUDE.md` | `docker compose up` піднімає базу і порожнього бота; `python scripts/check.py` зелена |
 | 1.2 | `http/client.py`: ліміти, повтори, запобіжник, завантаження файла | тести на 429 і таймаут зелені |
 | 1.2б | Кеш живих відповідей у `http_cache` (перед першим живим джерелом) | тест кешу зелений |
-| 1.3 | `ingest/base.py`, `ingest/edr.py` | повний ЄДР завантажується одним запуском, пам'ять до 500 МБ |
+| 1.3 | `db/datasets.py`, `ingest/base.py`: спільний алгоритм завантаження набору | тести повного циклу з базою зелені: завантажено, не змінився, відхилено, збій |
+| 1.3б | `ingest/edr.py`, `companies` і `company_persons`, `python -m riskua.ingest` | повний ЄДР завантажується одним запуском, пам'ять до 500 МБ |
 | 1.4 | `ingest/debtors.py`, `ingest/tax.py`, `ingest/vat.py` | три набори в базі, `dataset_runs` заповнено |
 | 1.5 | `ingest/sanctions.py`, `ingest/amcu.py`, `ingest/esv.py`, `ingest/single_tax.py` | санкції, список АМКУ, борг із ЄСВ і реєстр платників ЄП у базі |
 | 1.6 | `domain/models.py` і `facts/`: моделі `Fact`, `Flag`, `Case`; збір фактів за ЄДРПОУ | для тестової компанії повертається очікуваний список фактів |
