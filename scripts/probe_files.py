@@ -33,10 +33,11 @@ NESTED_MEMBERS_DESCRIBED = 2
 
 @dataclass(frozen=True, slots=True)
 class Limits:
-    """Скільки рядків CSV і записів XML читати; None — до кінця файла."""
+    """Скільки рядків CSV і записів XML читати (None — до кінця файла) і які поля — довідники."""
 
     max_rows: int | None
     max_records: int | None
+    categories: frozenset[str] = frozenset()
 
 
 def progress(text: str) -> None:
@@ -75,11 +76,11 @@ def describe_stream(
         return _describe_nested(stream, limits, depth + 1)
     if suffix == ".xml":
         progress(f"розбираю {name} ({human_size(size)})…")
-        xml_stats, consumed = scan_xml(stream, limits.max_records)
+        xml_stats, consumed = scan_xml(stream, limits.max_records, limits.categories)
         return xml_section(xml_stats, consumed, size)
     if suffix == ".csv" or (suffix == ".txt" and size > PREVIEW_BYTES):
         progress(f"розбираю {name} ({human_size(size)})…")
-        table_stats, consumed = scan_csv(stream, limits.max_rows)
+        table_stats, consumed = scan_csv(stream, limits.max_rows, limits.categories)
         return table_section(table_stats, consumed, size)
     if suffix in PREVIEW_SUFFIXES and size <= PREVIEW_BYTES:
         return text_preview(stream.read(PREVIEW_BYTES))

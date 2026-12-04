@@ -22,7 +22,7 @@ import tempfile
 import time
 import zipfile
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -58,12 +58,17 @@ STALE_PERIODS = 2
 
 @dataclass(frozen=True, slots=True)
 class Target:
-    """Набір на data.gov.ua; resources — назви ресурсів, які треба завантажити й розібрати."""
+    """Набір на data.gov.ua.
+
+    resources — назви ресурсів, які треба завантажити й розібрати; categories — колонки CSV
+    чи шляхи XML, відомі як довідники: їхні значення показуємо без перевірки на ПІБ.
+    """
 
     key: str
     title: str
     dataset_id: str
     resources: tuple[str, ...] = ()
+    categories: tuple[str, ...] = ()
 
 
 TARGETS = (
@@ -72,8 +77,15 @@ TARGETS = (
         "ЄДР: юридичні особи",
         "03cc1239-3988-4451-aa0d-aadb77448714",
         ("UO_schema.zip", "UO.zip"),
+        ("SUBJECT/OPF",),
     ),
-    Target("debtors", "Єдиний реєстр боржників", "506734bf-2480-448c-a2b4-90b6d06df11e", ("erb",)),
+    Target(
+        "debtors",
+        "Єдиний реєстр боржників",
+        "506734bf-2480-448c-a2b4-90b6d06df11e",
+        ("erb",),
+        ("VD_CAT",),
+    ),
     Target(
         "finstat",
         "Фінансова звітність підприємств, Держстат",
@@ -236,7 +248,8 @@ async def probe_resource(
         f"Last-Modified: {headers.get('Last-Modified', '—')}."
     )
     try:
-        return [*lines, "", *describe_file(path, options.limits)]
+        limits = replace(options.limits, categories=frozenset(target.categories))
+        return [*lines, "", *describe_file(path, limits)]
     finally:
         path.unlink(missing_ok=True)
 

@@ -83,16 +83,26 @@ def kind_of(value: str) -> str:
     return "текст"
 
 
+def looks_like_contact(value: str) -> bool:
+    """Телефон, податковий номер, рахунок чи пошта: сім і більше цифр або «@»."""
+    return sum(char.isdigit() for char in value) >= PERSONAL_DIGITS or "@" in value
+
+
 def looks_personal(value: str) -> bool:
     """Схоже на ПІБ, телефон, податковий номер чи пошту: такі значення у звіт не потрапляють."""
-    digits = sum(char.isdigit() for char in value)
-    return bool(PERSON_NAME.search(value)) or digits >= PERSONAL_DIGITS or "@" in value
+    return bool(PERSON_NAME.search(value)) or looks_like_contact(value)
 
 
 @dataclass
 class FieldStats:
-    """Статистика одного поля: колонки CSV, тексту чи атрибута елемента XML."""
+    """Статистика одного поля: колонки CSV, тексту чи атрибута елемента XML.
 
+    known_category — поле назване довідником у переліку наборів. Перевірки на ПІБ для нього
+    немає: назви категорій на кшталт «… Закону України» схожі на імена. Телефони, пошта й
+    номери ховаються все одно.
+    """
+
+    known_category: bool = False
     seen: int = 0
     filled: int = 0
     min_length: int = 0
@@ -132,10 +142,14 @@ class FieldStats:
         """Часті значення поля-довідника з кількістю; None — поле не довідник або схоже на людей."""
         if self.many or not self.values or len(self.values) > CATEGORY_LIMIT:
             return None
-        if any(looks_personal(value) for value in self.values):
+        if not self.known_category and any(looks_personal(value) for value in self.values):
             return None
         common = self.values.most_common()
-        return [(value, count) for value, count in common if count >= CATEGORY_MIN_COUNT] or None
+        return [
+            (value, count)
+            for value, count in common
+            if count >= CATEGORY_MIN_COUNT and not looks_like_contact(value)
+        ] or None
 
     @property
     def rare_values(self) -> int:
@@ -237,8 +251,13 @@ def column_name(cell: str) -> str:
     return mask(cell) if looks_personal(cell) else cell
 
 
-def scan_csv(stream: IO[bytes], max_rows: int | None) -> tuple[TableStats, int]:
-    """Розбирає CSV потоком. Повертає статистику і скільки байтів прочитано."""
+def scan_csv(
+    stream: IO[bytes], max_rows: int | None, categories: frozenset[str] = frozenset()
+) -> tuple[TableStats, int]:
+    """Розбирає CSV потоком. Повертає статистику і скільки байтів прочитано.
+
+    categories — назви колонок-довідників, чиї значення показуємо без перевірки на ПІБ.
+    """
     head = stream.read(CHUNK_BYTES)
     encoding = detect_encoding(head)
     lines = head.decode(encoding, errors="replace").splitlines()
@@ -257,7 +276,7 @@ def scan_csv(stream: IO[bytes], max_rows: int | None) -> tuple[TableStats, int]:
         header_delimiter,
         delimiter,
         [column_name(cell) for cell in header],
-        [FieldStats() for _ in header],
+        [FieldStats(known_category=cell in categories) for cell in header],
         preview=[mask(line, PREVIEW_LENGTH) for line in sample[:PREVIEW_ROWS]],
     )
     try:
@@ -286,9 +305,12 @@ class _EnoughRecordsError(Exception):
 class _XmlWalker:
     """Обробники expat: шлях до поточного елемента, текст листків, атрибути."""
 
-    def __init__(self, stats: XmlStats, max_records: int | None) -> None:
+    def __init__(
+        self, stats: XmlStats, max_records: int | None, categories: frozenset[str]
+    ) -> None:
         self.stats = stats
         self.max_records = max_records
+        self.categories = categories
         self.path: list[str] = []
         self.texts: list[list[str]] = []
         self.parents: list[bool] = []
@@ -326,13 +348,22 @@ class _XmlWalker:
                 raise _EnoughRecordsError
 
     def _field(self, key: str) -> FieldStats:
-        return self.stats.fields.setdefault(key, FieldStats())
+        # Без setdefault: той створював би новий FieldStats на кожен елемент файла.
+        stats = self.stats.fields.get(key)
+        if stats is None:
+            stats = self.stats.fields[key] = FieldStats(known_category=key in self.categories)
+        return stats
 
 
-def scan_xml(stream: IO[bytes], max_records: int | None) -> tuple[XmlStats, int]:
-    """Розбирає XML потоком через expat. Повертає статистику і скільки байтів прочитано."""
+def scan_xml(
+    stream: IO[bytes], max_records: int | None, categories: frozenset[str] = frozenset()
+) -> tuple[XmlStats, int]:
+    """Розбирає XML потоком через expat. Повертає статистику і скільки байтів прочитано.
+
+    categories — шляхи полів-довідників, чиї значення показуємо без перевірки на ПІБ.
+    """
     stats = XmlStats()
-    walker = _XmlWalker(stats, max_records)
+    walker = _XmlWalker(stats, max_records, categories)
     parser = expat.ParserCreate()
     # Зовнішні сутності expat і так не вантажить; параметричні сутності DTD теж не потрібні.
     parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)

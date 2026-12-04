@@ -118,6 +118,13 @@ def test_person_like_categories_are_hidden():
     assert fill(*["Іваненко Петро"] * 5, *["в стані припинення"] * 5).categories is None
 
 
+def test_known_category_is_shown_even_if_it_looks_like_names():
+    stats = FieldStats(known_category=True)
+    for value in ["Стягнення на користь Пенсійного Фонду"] * 5 + ["(044) 123-45-67"] * 5:
+        stats.add(value)
+    assert stats.categories == [("Стягнення на користь Пенсійного Фонду", 5)]
+
+
 def test_field_with_many_values_is_not_a_category():
     stats = fill(*(str(number) for number in range(DISTINCT_LIMIT + 5)))
     assert stats.many
@@ -216,6 +223,11 @@ def test_scan_csv_reads_header_and_data_with_different_delimiters():
     assert stats.fields[2].values == {"Стягнення податків, зборів": 2, "Стягнення аліментів": 1}
 
 
+def test_scan_csv_marks_known_category_columns():
+    stats, _ = scan_csv(io.BytesIO(DEBTORS), max_rows=None, categories=frozenset({"VD_CAT"}))
+    assert [field.known_category for field in stats.fields] == [False, False, True]
+
+
 def test_scan_csv_preview_is_masked():
     stats, _ = scan_csv(io.BytesIO(DEBTORS), max_rows=None)
     assert stats.preview[1] == '"Аааааааа Ааааа Ааааааааааа","","Ааааааааа ааааааааа"'
@@ -269,6 +281,12 @@ def test_scan_xml_collects_fields_by_path():
     assert stats.fields["SUBJECT/FOUNDERS/FOUNDER"].filled == 1
     assert stats.elements["SUBJECT/FOUNDERS"] == 2
     assert consumed == len(XML_CP1251)
+
+
+def test_scan_xml_marks_known_category_paths():
+    stats, _ = scan_xml(io.BytesIO(XML_CP1251), None, frozenset({"SUBJECT/STAN"}))
+    assert stats.fields["SUBJECT/STAN"].known_category
+    assert not stats.fields["SUBJECT/NAME"].known_category
 
 
 def test_scan_xml_stops_at_max_records():
