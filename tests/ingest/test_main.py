@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import functools
 import io
+import shutil
 import zipfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -20,6 +22,7 @@ from riskua.ingest.base import CKAN_PACKAGE
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 SAMPLE = FIXTURES / "edr" / "UO_sample.xml"
 DEBTORS_SAMPLE = FIXTURES / "debtors" / "erb_sample.csv"
+AMCU_SAMPLES = sorted((FIXTURES / "amcu").glob("*.xlsx"))
 ZIP_URL = "https://data.gov.ua/files/UO.zip"
 
 
@@ -130,9 +133,60 @@ def test_failure_exits_with_one(site, tmp_path):
     assert ingest(tmp_path) == 1
 
 
+@pytest.fixture
+def amcu_folder(site, tmp_path, monkeypatch) -> Path:
+    """Папка власника: RISKUA_INBOX_DIR/amcu з обома вигаданими знімками."""
+    folder = tmp_path / "inbox" / "amcu"
+    folder.mkdir(parents=True)
+    for path in AMCU_SAMPLES:
+        shutil.copy(path, folder / path.name)
+    monkeypatch.setenv("RISKUA_INBOX_DIR", str(tmp_path / "inbox"))
+    return folder
+
+
+@pytest.mark.db
+def test_amcu_is_loaded_from_the_owner_folder(amcu_folder, database_url, tmp_path):
+    assert ingest(tmp_path, "amcu") == 0
+    assert count(database_url, "amcu_records") == 15
+    with psycopg.connect(database_url) as conn:
+        run = conn.execute(
+            "SELECT dataset, status, row_count, source_url, source_modified_at FROM dataset_runs"
+        ).fetchall()
+        rows = conn.execute(
+            "SELECT edrpou, decision_number, decision_date, as_of FROM amcu_records"
+            " WHERE edrpou = '07654321'"
+        ).fetchall()
+    newest = datetime(2026, 12, 4, tzinfo=UTC)
+    assert run == [("amcu", "loaded", 15, str(amcu_folder), newest)]
+    assert [(code, number, str(day), str(as_of)) for code, number, day, as_of in rows] == [
+        ("07654321", "451-р", "2023-07-27", "2025-12-31")
+    ]
+    # Ті самі файли вдруге — нічого не змінилося; файли власника на місці.
+    assert ingest(tmp_path, "amcu") == 0
+    assert sorted(path.name for path in amcu_folder.iterdir()) == [p.name for p in AMCU_SAMPLES]
+
+
+@pytest.mark.db
+def test_amcu_without_older_snapshot_is_rejected(amcu_folder, database_url, tmp_path):
+    assert ingest(tmp_path, "amcu") == 0
+    for path in amcu_folder.iterdir():
+        if "2025" in path.name:
+            path.unlink()
+    # Лише новіший знімок: 12 рядків із 15 — менше за 90 %, таблицю не підміняємо.
+    assert ingest(tmp_path, "amcu") == 2
+    assert count(database_url, "amcu_records") == 15
+
+
+@pytest.mark.db
+def test_amcu_without_inbox_setting_fails(site, monkeypatch, tmp_path):
+    monkeypatch.delenv("RISKUA_INBOX_DIR", raising=False)
+    assert ingest(tmp_path, "amcu") == 1
+
+
 def test_unknown_dataset_is_rejected(capsys):
     with pytest.raises(SystemExit):
         cli.main(["run", "nope"])
     error = capsys.readouterr().err
     assert "edr" in error
     assert "debtors" in error
+    assert "amcu" in error

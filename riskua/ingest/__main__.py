@@ -1,7 +1,8 @@
 """Завантаження набору в базу; запускає cron на сервері.
 
-    python -m riskua.ingest run edr|debtors [--workdir ПАПКА]
+    python -m riskua.ingest run edr|debtors|amcu [--workdir ПАПКА]
 
+Файли АМКУ кладе власник у папку RISKUA_INBOX_DIR/amcu (сервер не може завантажити їх сам).
 Код виходу: 0 — завантажено або файл не змінився; 1 — збій; 2 — рядків замало, таблиці
 не підмінено (потрібна увага людини).
 """
@@ -16,23 +17,27 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
-from riskua.config import load_settings
+from riskua.config import Settings, load_settings
 from riskua.db.datasets import RunResult
 from riskua.http.client import HttpClient
+from riskua.ingest.amcu import AMCU
 from riskua.ingest.base import Context, Dataset, run
 from riskua.ingest.debtors import DEBTORS
 from riskua.ingest.edr import EDR
 from riskua.logs import setup_logging
 
-DATASETS = {dataset.key: dataset for dataset in (EDR, DEBTORS)}
+DATASETS = {dataset.key: dataset for dataset in (EDR, DEBTORS, AMCU)}
 EXIT_CODES = {"loaded": 0, "unchanged": 0, "rejected": 2}
 # Стала назва: під python -m модуль називається __main__, а в журналі потрібна справжня.
 log = logging.getLogger("riskua.ingest")
 
 
-async def _run(dataset: Dataset, database_url: str, workdir: Path, contact: str) -> RunResult:
-    async with HttpClient(contact) as http:
-        return await run(dataset, Context(database_url, workdir, http))
+async def _run(dataset: Dataset, settings: Settings, workdir: Path) -> RunResult:
+    # Папка власника потрібна лише наборам, яких сервер не завантажує сам.
+    inbox = settings.require_inbox_dir() if dataset.inbox is not None else None
+    async with HttpClient(settings.contact) as http:
+        context = Context(settings.require_database_url(), workdir, http, inbox)
+        return await run(dataset, context)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -51,9 +56,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     setup_logging(settings.log_level)
     dataset = DATASETS[args.dataset]
     try:
-        result = asyncio.run(
-            _run(dataset, settings.require_database_url(), args.workdir, settings.contact)
-        )
+        result = asyncio.run(_run(dataset, settings, args.workdir))
     except Exception:
         log.exception("ingest_failed", extra={"dataset": dataset.key})
         return 1

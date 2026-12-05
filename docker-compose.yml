@@ -4,6 +4,7 @@
 #   docker compose up -d db         лише база (для розробки і check.py --all)
 #   docker compose logs -f bot      журнал бота
 #   docker compose run --rm ingest edr   завантажити набір (ЄДР) у базу
+#   docker compose run --rm ingest amcu  АМКУ: файли xlsx із ../riskua-inbox/amcu/
 #
 # POSTGRES_PASSWORD і RISKUA_BOT_TOKEN беруться з файла .env поруч (див. .env.example).
 
@@ -79,6 +80,13 @@ services:
     restart: "no"
     environment:
       <<: *environment
+      RISKUA_INBOX_DIR: /data/inbox
+    # Файли наборів, яких сервер не може завантажити сам (АМКУ), кладе власник у папку поруч
+    # із репозиторієм, поза git: ../riskua-inbox/<набір>/. Контейнер її лише читає. Створіть її
+    # до першого запуску від свого користувача (mkdir -p ../riskua-inbox/amcu): якщо її немає,
+    # Docker створить порожню папку від root, і покласти туди файли вже не вийде.
+    volumes:
+      - ../riskua-inbox:/data/inbox:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
