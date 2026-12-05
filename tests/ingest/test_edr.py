@@ -14,7 +14,6 @@ from riskua.ingest import edr
 from riskua.ingest.edr import (
     COMPANIES,
     PERSONS,
-    normalize_edrpou,
     parse_amount,
     parse_archive,
     parse_date,
@@ -194,14 +193,6 @@ def test_founder_code_is_not_taken_from_tax_number_or_sum():
     person = parse_person("founder", "ОСОБА; 1234567890; розмір частки - 12345678,00 грн.")
     assert person[1] is None
     assert person[5] == Decimal("12345678.00")
-
-
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [("123", "00000123"), (" 12345678 ", "12345678"), ("1234567890", "1234567890"), ("", None)],
-)
-def test_normalize_edrpou(value, expected):
-    assert normalize_edrpou(value) == expected
 
 
 def test_parse_date_and_amount_edge_cases():

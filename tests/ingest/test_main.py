@@ -1,4 +1,4 @@
-"""Тести riskua/ingest/__main__.py: повний запуск ЄДР на синтетичному зразку і коди виходу."""
+"""Тести riskua/ingest/__main__.py: повний запуск наборів на синтетичних зразках, коди виходу."""
 
 from __future__ import annotations
 
@@ -17,14 +17,16 @@ from riskua.http.client import HttpClient
 from riskua.ingest import __main__ as cli
 from riskua.ingest.base import CKAN_PACKAGE
 
-SAMPLE = Path(__file__).parents[1] / "fixtures" / "edr" / "UO_sample.xml"
+FIXTURES = Path(__file__).parents[1] / "fixtures"
+SAMPLE = FIXTURES / "edr" / "UO_sample.xml"
+DEBTORS_SAMPLE = FIXTURES / "debtors" / "erb_sample.csv"
 ZIP_URL = "https://data.gov.ua/files/UO.zip"
 
 
-def archive(xml: bytes) -> bytes:
+def archive(data: bytes, member: str = "UO.xml") -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as file:
-        file.writestr("UO.xml", xml)
+        file.writestr(member, data)
     return buffer.getvalue()
 
 
@@ -35,18 +37,19 @@ def first_subject_only(xml: bytes) -> bytes:
 
 
 class Site:
-    """Метадані набору ЄДР і архів UO.zip; None — архіву немає (404)."""
+    """Метадані набору й архів; None — архіву немає (404). Назва ресурсу — як у CKAN."""
 
     def __init__(self) -> None:
         self.body: bytes | None = None
         self.fingerprint = ""
+        self.name = "UO.zip"
 
-    def publish(self, body: bytes | None, fingerprint: str) -> None:
-        self.body, self.fingerprint = body, fingerprint
+    def publish(self, body: bytes | None, fingerprint: str, name: str = "UO.zip") -> None:
+        self.body, self.fingerprint, self.name = body, fingerprint, name
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if str(request.url).startswith(CKAN_PACKAGE):
-            resource = {"name": "UO.zip", "url": ZIP_URL, "file_hash_sum": self.fingerprint}
+            resource = {"name": self.name, "url": ZIP_URL, "file_hash_sum": self.fingerprint}
             return httpx.Response(200, json={"result": {"resources": [resource]}})
         if str(request.url) == ZIP_URL and self.body is not None:
             return httpx.Response(200, content=self.body)
@@ -67,8 +70,8 @@ def site(monkeypatch, database_url, tmp_path) -> Site:
     return site
 
 
-def ingest(tmp_path: Path) -> int:
-    return cli.main(["run", "edr", "--workdir", str(tmp_path / "work")])
+def ingest(tmp_path: Path, dataset: str = "edr") -> int:
+    return cli.main(["run", dataset, "--workdir", str(tmp_path / "work")])
 
 
 def count(database_url: str, table: str) -> int:
@@ -102,6 +105,26 @@ def test_truncated_file_exits_with_two(site, database_url, tmp_path):
 
 
 @pytest.mark.db
+def test_debtors_are_loaded_without_people(site, database_url, tmp_path):
+    body = archive(DEBTORS_SAMPLE.read_bytes(), "29-ex_csv_erb.csv")
+    site.publish(body, "erb-1", name="29-ex_csv_erb.zip")
+    assert ingest(tmp_path, "debtors") == 0
+    assert count(database_url, "debtor_records") == 6
+    with psycopg.connect(database_url) as conn:
+        rows = conn.execute(
+            "SELECT edrpou, proceeding_number, publisher FROM debtor_records"
+            " WHERE edrpou = '00004567'"
+        ).fetchall()
+        people = conn.execute(
+            "SELECT count(*) FROM debtor_records WHERE debtor_name LIKE %s", ("%ІВАН%",)
+        ).fetchall()[0][0]
+        run = conn.execute("SELECT dataset, status, row_count FROM dataset_runs").fetchall()
+    assert rows == [("00004567", "7123", "Господарський суд міста Києва")]
+    assert people == 0
+    assert run == [("debtors", "loaded", 6)]
+
+
+@pytest.mark.db
 def test_failure_exits_with_one(site, tmp_path):
     site.publish(None, "hash-1")
     assert ingest(tmp_path) == 1
@@ -110,4 +133,6 @@ def test_failure_exits_with_one(site, tmp_path):
 def test_unknown_dataset_is_rejected(capsys):
     with pytest.raises(SystemExit):
         cli.main(["run", "nope"])
-    assert "edr" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "edr" in error
+    assert "debtors" in error

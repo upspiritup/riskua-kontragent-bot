@@ -1,6 +1,6 @@
 """Завантаження набору в базу; запускає cron на сервері.
 
-    python -m riskua.ingest run edr [--workdir ПАПКА]
+    python -m riskua.ingest run edr|debtors [--workdir ПАПКА]
 
 Код виходу: 0 — завантажено або файл не змінився; 1 — збій; 2 — рядків замало, таблиці
 не підмінено (потрібна увага людини).
@@ -20,10 +20,11 @@ from riskua.config import load_settings
 from riskua.db.datasets import RunResult
 from riskua.http.client import HttpClient
 from riskua.ingest.base import Context, Dataset, run
+from riskua.ingest.debtors import DEBTORS
 from riskua.ingest.edr import EDR
 from riskua.logs import setup_logging
 
-DATASETS = {dataset.key: dataset for dataset in (EDR,)}
+DATASETS = {dataset.key: dataset for dataset in (EDR, DEBTORS)}
 EXIT_CODES = {"loaded": 0, "unchanged": 0, "rejected": 2}
 # Стала назва: під python -m модуль називається __main__, а в журналі потрібна справжня.
 log = logging.getLogger("riskua.ingest")

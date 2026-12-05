@@ -117,3 +117,66 @@
   (зокрема заставлене), стягнення на користь держави, комунальні послуги, конфіскація і
   стягнення активів у кримінальному провадженні. Вагу кожної визначимо в завданні 1.7.
 - Повний файл розбирається за кілька хвилин; завантаження в базу — завдання 1.4.
+
+## Завантаження (завдання 1.4)
+
+`python -m riskua.ingest run debtors` (у Docker на сервері — у фоні, щоб журнал лишився:
+`docker compose run -d --name riskua-ingest-debtors ingest debtors`) бере найновіший ресурс
+`29-ex_csv_erb` з метаданих набору й пише таблицю `debtor_records`:
+
+| Колонка | Звідки |
+| --- | --- |
+| `edrpou` | `DEBTOR_CODE`, до 8 цифр доповнено нулями; 9 цифр — як є |
+| `debtor_name` | `DEBTOR_NAME` |
+| `proceeding_number` | `VP_ORDERNUM` |
+| `category` | `VD_CAT` |
+| `enforcement_office` | `ORG_NAME` |
+| `publisher` | `PUBLISHER` |
+
+- Рядок без коду, з нецифровим кодом або з 10 цифрами (податковий номер людини, зокрема ФОП)
+  пропускається; `DEBTOR_BIRTHDATE`, ПІБ, телефони й пошта виконавця не читаються.
+- CSV читається потоком просто з архіву. Локальний замір на синтетичному файлі: 2 млн рядків
+  розбираються за 4 с при пам'яті процесу 37 МБ, тож повний файл — близько півхвилини на
+  розбір плюс `COPY` ≈ 0,85 млн рядків.
+- Немає потрібної колонки — завантаження зупиняється з `debtors_columns_missing`: формат
+  змінився, таблиці лишаються старими.
+- Підсумок розбору — подія `debtors_parsed` у журналі: `rows`, `legal` (записано), `skipped`
+  (людина або немає коду), `malformed` (полів менше, ніж у заголовку), `tax` і
+  `tax_share_percent` — провадження, де виконавчий документ видав податковий орган.
+
+«Податковий орган» тут — оцінка за назвою: `ДПС`, `ДФС`, `ДПІ` окремим словом, основи
+«податк» і «фіскальн». Чи вважати такі провадження податковим боргом у звіті, вирішує
+`facts/debts.py` (1.6) після перегляду справжніх значень `PUBLISHER`.
+
+### Що подивитися на сервері після першого завантаження
+
+`docker compose exec db psql -U riskua riskua`:
+
+```sql
+-- Журнал і підсумок розбору (підсумок — також у docker logs riskua-ingest-debtors).
+SELECT status, row_count, source_modified_at, error
+FROM dataset_runs WHERE dataset = 'debtors' ORDER BY started_at DESC LIMIT 3;
+
+-- Частка проваджень за документами податкових органів.
+SELECT count(*) FILTER (WHERE publisher ~* '\m(ДПС|ДФС|ДПІ)\M|податк|фіскальн') AS tax,
+       count(*) AS total,
+       round(100.0 * count(*) FILTER (WHERE publisher ~* '\m(ДПС|ДФС|ДПІ)\M|податк|фіскальн')
+             / count(*), 1) AS share_percent
+FROM debtor_records;
+
+-- Чи не зачепив шаблон зайвого і чи не пропустив податкових видавців
+-- (до 2017 року борг з ЄСВ стягував Пенсійний фонд).
+SELECT publisher, count(*) FROM debtor_records
+GROUP BY 1 ORDER BY 2 DESC LIMIT 50;
+
+-- Категорії стягнення серед юросіб.
+SELECT category, count(*) FROM debtor_records GROUP BY 1 ORDER BY 2 DESC;
+
+-- Дев'ятизначні коди і коди, яких немає в ЄДР.
+SELECT count(*) FILTER (WHERE length(edrpou) = 9) AS nine_digits,
+       count(*) FILTER (WHERE NOT EXISTS (
+           SELECT 1 FROM companies c WHERE c.edrpou = d.edrpou)) AS not_in_edr
+FROM debtor_records d;
+```
+
+Результати варто дописати сюди, як для ЄДР (`edr.md`, «Перше повне завантаження»).
