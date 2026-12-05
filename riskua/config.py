@@ -35,6 +35,7 @@ class Settings:
     contact: str = DEFAULT_CONTACT
     bot_token: str = field(default="", repr=False)
     database_url: str = field(default="", repr=False)
+    inbox_dir: str = ""
 
     def require_bot_token(self) -> str:
         """Токен бота; без нього бот не стартує."""
@@ -43,6 +44,10 @@ class Settings:
     def require_database_url(self) -> str:
         """Рядок з'єднання з базою; без нього не працюють міграції й перевірки."""
         return _required(self.database_url, "DATABASE_URL")
+
+    def require_inbox_dir(self) -> Path:
+        """Папка, куди власник кладе файли наборів, яких сервер не завантажує сам (АМКУ)."""
+        return Path(_required(self.inbox_dir, "INBOX_DIR"))
 
 
 def load_settings(
@@ -57,6 +62,7 @@ def load_settings(
         contact=values.get("CONTACT", DEFAULT_CONTACT),
         bot_token=values.get("BOT_TOKEN", ""),
         database_url=values.get("DATABASE_URL", ""),
+        inbox_dir=values.get("INBOX_DIR", ""),
     )
     _validate(settings)
     return settings
