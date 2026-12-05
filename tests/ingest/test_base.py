@@ -25,9 +25,11 @@ from riskua.ingest.base import (
     IngestError,
     Row,
     find_resource,
+    normalize_edrpou,
     parse_ckan_time,
     pick_resource,
     require_free_space,
+    resource_stem,
     run,
 )
 
@@ -127,6 +129,29 @@ def test_pick_resource_takes_newest_with_that_name():
     assert resource.modified == datetime(2026, 11, 10, tzinfo=UTC)
     # Хеша в метаданих немає: той самий файл — та сама адреса і дата.
     assert resource.fingerprint == "https://x/new|2026-11-10 00:00:00+00:00"
+
+
+def test_pick_resource_ignores_extension():
+    package = {"resources": [{"name": "29-ex_csv_erb.zip", "url": "https://x/erb"}]}
+    assert pick_resource(package, "29-ex_csv_erb").url == "https://x/erb"
+    package = {"resources": [{"name": "29-ex_csv_erb", "url": "https://x/erb"}]}
+    assert pick_resource(package, "29-ex_csv_erb.zip").url == "https://x/erb"
+
+
+@pytest.mark.parametrize(
+    ("name", "stem"),
+    [("UO.zip", "uo"), (" UO_schema.ZIP ", "uo_schema"), ("29-ex_csv_erb", "29-ex_csv_erb")],
+)
+def test_resource_stem(name, stem):
+    assert resource_stem(name) == stem
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("123", "00000123"), (" 12345678 ", "12345678"), ("1234567890", "1234567890"), ("", None)],
+)
+def test_normalize_edrpou(value, expected):
+    assert normalize_edrpou(value) == expected
 
 
 def test_pick_resource_without_match_raises():

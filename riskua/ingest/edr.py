@@ -18,7 +18,7 @@ from typing import IO
 from xml.parsers import expat
 
 from riskua.db.datasets import Table
-from riskua.ingest.base import Dataset, Row
+from riskua.ingest.base import Dataset, Row, normalize_edrpou
 
 log = logging.getLogger(__name__)
 
@@ -26,8 +26,6 @@ RECORD_TAG = "SUBJECT"
 # Глибина запису: DATA/SUBJECT. Шляхи полів рахуються від SUBJECT.
 RECORD_DEPTH = 2
 CHUNK_BYTES = 1024 * 1024
-# Частина кодів у файлі без провідних нулів (docs/sources/edr.md): доповнюємо до 8 цифр.
-EDRPOU_LENGTH = 8
 # TAX_PAYER_TYPE «Реєстр платників податків»; другий реєстр — платників єдиного внеску.
 TAX_REGISTER = "платників податків"
 BENEFICIARY_ABSENT = "причина відсутності"
@@ -120,12 +118,6 @@ class _SubjectReader:
             self.subject.leaves.setdefault(key, []).append(value)
             self.children[-1][tag] = value
         self.text = []
-
-
-def normalize_edrpou(value: str | None) -> str | None:
-    """Код ЄДРПОУ з файла: лише цифри; коротший за 8 доповнюється нулями зліва."""
-    value = (value or "").strip()
-    return value.zfill(EDRPOU_LENGTH) if value.isdigit() else None
 
 
 def parse_date(text: str | None) -> date | None:

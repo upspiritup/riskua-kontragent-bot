@@ -46,6 +46,8 @@ MIN_ROW_SHARE = 0.9
 MIN_FREE_BYTES = 10 * 1024**3
 # Текст помилки в журналі завантажень: досить, щоб зрозуміти причину.
 ERROR_MAX_CHARS = 500
+# Частина кодів у наборах без провідних нулів (docs/sources/edr.md): доповнюємо до 8 цифр.
+EDRPOU_LENGTH = 8
 
 # Рядок набору: назва робочої таблиці і значення в порядку її колонок.
 type Row = tuple[str, Sequence[object]]
@@ -87,6 +89,19 @@ class Context:
     http: HttpClient
 
 
+def normalize_edrpou(value: str | None) -> str | None:
+    """Код ЄДРПОУ з файла: лише цифри; коротший за 8 доповнюється нулями зліва."""
+    value = (value or "").strip()
+    return value.zfill(EDRPOU_LENGTH) if value.isdigit() else None
+
+
+def resource_stem(name: str) -> str:
+    """Назва ресурсу без регістру й розширення: у метаданих буває і «назва», і «назва.zip»."""
+    name = name.strip().lower()
+    head, dot, _ = name.rpartition(".")
+    return head if dot else name
+
+
 def parse_ckan_time(value: object) -> datetime | None:
     """Час із метаданих CKAN: ISO без поясу, насправді UTC."""
     if not isinstance(value, str) or not value:
@@ -102,7 +117,7 @@ def pick_resource(package: Mapping[str, Any], name: str) -> Resource:
     """Найновіший ресурс із такою назвою: після оновлення набору старі ресурси лишаються."""
     found = []
     for raw in package.get("resources") or []:
-        if str(raw.get("name") or "").lower() == name.lower() and raw.get("url"):
+        if resource_stem(str(raw.get("name") or "")) == resource_stem(name) and raw.get("url"):
             modified = parse_ckan_time(raw.get("last_modified") or raw.get("created"))
             # Хеш у метаданих є не завжди; тоді той самий файл — та сама адреса і дата.
             fingerprint = raw.get("file_hash_sum") or f"{raw['url']}|{modified}"
