@@ -1,13 +1,14 @@
 """Тести riskua/ingest/base.py і riskua/db/datasets.py: алгоритм завантаження набору.
 
 Набір підробний — текстовий файл «код;сума;мітки» у дві таблиці, сервер — httpx.MockTransport.
+Набір із папки власника — ті самі файли, а дата «станом на» — у назві файла.
 """
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import httpx
@@ -22,9 +23,13 @@ from riskua.ingest.base import (
     CKAN_PACKAGE,
     Context,
     Dataset,
+    Inbox,
     IngestError,
     Row,
+    describe_inbox,
     find_resource,
+    inbox_files,
+    legal_code,
     normalize_edrpou,
     parse_ckan_time,
     pick_resource,
@@ -52,7 +57,17 @@ def parse_items(path: Path) -> Iterator[Row]:
             yield TAGS.name, (code, tag)
 
 
-SAMPLE = Dataset("sample", "package-1", "items.txt", (ITEMS, TAGS), parse_items)
+def parse_inbox(folder: Path) -> Iterator[Row]:
+    """Усі файли папки власника по черзі."""
+    for path in inbox_files(folder, ".txt"):
+        yield from parse_items(path)
+
+
+SAMPLE = Dataset(
+    "sample", (ITEMS, TAGS), parse_items, package_id="package-1", resource_name="items.txt"
+)
+INBOX = Inbox(".txt", lambda path: date.fromisoformat(path.stem))
+OWNER_SAMPLE = Dataset("owner_sample", (ITEMS, TAGS), parse_inbox, inbox=INBOX)
 
 
 def lines(count: int) -> bytes:
@@ -101,10 +116,16 @@ def database(database_url) -> str:
     return database_url
 
 
-def load(site: Site, database_url: str, workdir: Path, dataset: Dataset = SAMPLE):
+def load(
+    site: Site,
+    database_url: str,
+    workdir: Path,
+    dataset: Dataset = SAMPLE,
+    inbox: Path | None = None,
+):
     async def go():
         async with HttpClient(CONTACT, transport=httpx.MockTransport(site)) as http:
-            return await run(dataset, Context(database_url, workdir, http))
+            return await run(dataset, Context(database_url, workdir, http, inbox))
 
     return asyncio.run(go())
 
@@ -152,6 +173,28 @@ def test_resource_stem(name, stem):
 )
 def test_normalize_edrpou(value, expected):
     assert normalize_edrpou(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("12345678", "12345678"),
+        (" 4567 ", "00004567"),
+        ("123456789", "123456789"),
+        ("1234567890", None),
+        ("", None),
+        ("1234567А", None),
+    ],
+)
+def test_legal_code(value, expected):
+    assert legal_code(value) == expected
+
+
+def test_dataset_has_exactly_one_source():
+    with pytest.raises(ValueError, match="dataset_source"):
+        Dataset("nowhere", (ITEMS,), parse_items)
+    with pytest.raises(ValueError, match="dataset_source"):
+        Dataset("both", (ITEMS,), parse_items, package_id="package-1", inbox=INBOX)
 
 
 def test_pick_resource_without_match_raises():
@@ -289,3 +332,66 @@ def test_duplicate_key_fails_without_touching_tables(site, database, tmp_path):
         load(site, database, tmp_path)
     assert query(database, "SELECT amount FROM items WHERE code = 'c0'") == [(0,)]
     assert query(database, "SELECT count(*) FROM item_tags") == [(6,)]
+
+
+def test_inbox_takes_only_files_of_the_dataset(tmp_path):
+    (tmp_path / "2026-11-01.txt").write_text("a", encoding="utf-8")
+    (tmp_path / "2026-12-01.TXT").write_text("b", encoding="utf-8")
+    (tmp_path / "~$2026-12-01.txt").write_text("lock", encoding="utf-8")
+    (tmp_path / ".2026-12-02.txt").write_text("hidden", encoding="utf-8")
+    (tmp_path / "notes.md").write_text("x", encoding="utf-8")
+    (tmp_path / "folder.txt").mkdir()
+    names = [path.name for path in inbox_files(tmp_path, ".txt")]
+    assert names == ["2026-11-01.txt", "2026-12-01.TXT"]
+
+
+def test_missing_or_empty_inbox_stops_the_run(tmp_path):
+    with pytest.raises(IngestError, match="inbox_missing"):
+        inbox_files(tmp_path / "amcu", ".txt")
+    (tmp_path / "notes.md").write_text("x", encoding="utf-8")
+    with pytest.raises(IngestError, match="inbox_empty"):
+        inbox_files(tmp_path, ".txt")
+
+
+def test_inbox_fingerprint_follows_content_not_names(tmp_path):
+    (tmp_path / "2026-11-01.txt").write_bytes(lines(2))
+    (tmp_path / "2026-12-01.txt").write_bytes(lines(3))
+    first = describe_inbox(tmp_path, INBOX)
+    assert first.url == str(tmp_path)
+    # «Станом на» — найновіший знімок; без часу, північ UTC.
+    assert first.modified == datetime(2026, 12, 1, tzinfo=UTC)
+    (tmp_path / "2026-11-01.txt").rename(tmp_path / "2026-10-01.txt")
+    assert describe_inbox(tmp_path, INBOX).fingerprint == first.fingerprint
+    (tmp_path / "2026-10-01.txt").write_bytes(lines(4))
+    assert describe_inbox(tmp_path, INBOX).fingerprint != first.fingerprint
+
+
+@pytest.mark.db
+def test_owner_files_are_loaded_in_place(site, database, tmp_path):
+    folder = tmp_path / "inbox" / OWNER_SAMPLE.key
+    folder.mkdir(parents=True)
+    (folder / "2026-11-01.txt").write_bytes(lines(3))
+    work = tmp_path / "work"
+    result = load(site, database, work, OWNER_SAMPLE, tmp_path / "inbox")
+    assert (result.status, result.row_count) == ("loaded", 3)
+    assert result.source_modified_at == datetime(2026, 11, 1, tzinfo=UTC)
+    # Нічого не завантажували з мережі, а файли власника лишилися на місці.
+    assert site.paths == []
+    assert [path.name for path in folder.iterdir()] == ["2026-11-01.txt"]
+    assert load(site, database, work, OWNER_SAMPLE, tmp_path / "inbox").status == "unchanged"
+    (folder / "2026-12-01.txt").write_bytes(b"c9;9;\n")
+    result = load(site, database, work, OWNER_SAMPLE, tmp_path / "inbox")
+    assert (result.status, result.row_count) == ("loaded", 4)
+    runs = query(database, "SELECT status, source_modified_at::date FROM dataset_runs ORDER BY id")
+    assert runs == [
+        ("loaded", date(2026, 11, 1)),
+        ("unchanged", date(2026, 11, 1)),
+        ("loaded", date(2026, 12, 1)),
+    ]
+
+
+@pytest.mark.db
+def test_owner_dataset_without_inbox_fails(site, database, tmp_path):
+    with pytest.raises(IngestError, match="inbox_not_configured: owner_sample"):
+        load(site, database, tmp_path, OWNER_SAMPLE)
+    assert query(database, "SELECT status FROM dataset_runs") == [("failed",)]

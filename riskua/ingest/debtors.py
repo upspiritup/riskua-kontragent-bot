@@ -17,7 +17,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from riskua.db.datasets import Table
-from riskua.ingest.base import Dataset, Row, normalize_edrpou
+from riskua.ingest.base import Dataset, Row, legal_code
 
 log = logging.getLogger(__name__)
 
@@ -25,8 +25,6 @@ ENCODING = "cp1251"
 # Заголовок розділено «;», а рядки даних — «,» (docs/sources/debtors.md, «Формат»).
 HEADER_DELIMITER = ";"
 DATA_DELIMITER = ","
-# Код юрособи — 8 цифр, зрідка 9; 10 цифр — податковий номер людини, такий рядок не беремо.
-MAX_LEGAL_CODE_LENGTH = 9
 
 CODE_FIELD = "DEBTOR_CODE"
 # Колонки файла в порядку колонок таблиці після edrpou. ПІБ, телефонів і пошти виконавця
@@ -64,12 +62,6 @@ class Counts:
 def is_tax_publisher(publisher: str | None) -> bool:
     """Чи видав виконавчий документ податковий орган (оцінка для журналу, див. вище)."""
     return bool(publisher and TAX_PUBLISHER_PATTERN.search(publisher))
-
-
-def legal_code(value: str) -> str | None:
-    """Код ЄДРПОУ юрособи або None: порожньо, не цифри чи податковий номер людини."""
-    code = normalize_edrpou(value)
-    return code if code is not None and len(code) <= MAX_LEGAL_CODE_LENGTH else None
 
 
 def column_positions(header: str) -> dict[str, int]:

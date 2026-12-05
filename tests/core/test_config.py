@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from riskua.config import DEFAULT_CONTACT, ConfigError, Settings, load_settings
@@ -23,6 +25,7 @@ def test_reads_prefixed_variables_and_normalizes_case():
         "RISKUA_BOT_TOKEN": f" {TOKEN} ",
         "RISKUA_DATABASE_URL": DATABASE_URL,
         "RISKUA_CONTACT": "mailto:bot@example.com",
+        "RISKUA_INBOX_DIR": "/data/inbox",
     }
     settings = load_settings(environ, dotenv_path=None)
     assert settings == Settings(
@@ -31,6 +34,7 @@ def test_reads_prefixed_variables_and_normalizes_case():
         contact="mailto:bot@example.com",
         bot_token=TOKEN,
         database_url=DATABASE_URL,
+        inbox_dir="/data/inbox",
     )
 
 
@@ -90,12 +94,15 @@ def test_require_fails_with_variable_name():
         Settings().require_bot_token()
     with pytest.raises(ConfigError, match="RISKUA_DATABASE_URL"):
         Settings().require_database_url()
+    with pytest.raises(ConfigError, match="RISKUA_INBOX_DIR"):
+        Settings().require_inbox_dir()
 
 
 def test_require_returns_value():
     settings = Settings(bot_token=TOKEN, database_url=DATABASE_URL)
     assert settings.require_bot_token() == TOKEN
     assert settings.require_database_url() == DATABASE_URL
+    assert Settings(inbox_dir="/data/inbox").require_inbox_dir() == Path("/data/inbox")
 
 
 def test_repr_hides_secrets():
