@@ -54,8 +54,9 @@ riskua/
 | 1 | `config`, `clock`, `logs` | |
 
 Бібліотеки мають власника: `httpx` — лише `riskua/http/`, `psycopg` і `psycopg_pool` — лише
-`riskua/db/`, `aiogram` — лише `riskua/bot/`. Новий пакет верхнього рівня спершу додається
-в перелік шарів у `pyproject.toml`, інакше перевірка не пройде.
+`riskua/db/`, `python_calamine` — лише `riskua/ingest/`, `aiogram` — лише `riskua/bot/`.
+Новий пакет верхнього рівня спершу додається в перелік шарів у `pyproject.toml`, інакше
+перевірка не пройде.
 
 ### Сім груп
 

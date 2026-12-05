@@ -4,6 +4,7 @@
 #   docker compose up -d db         лише база (для розробки і check.py --all)
 #   docker compose logs -f bot      журнал бота
 #   docker compose run --rm ingest edr   завантажити набір (ЄДР) у базу
+#   docker compose run --rm ingest amcu  АМКУ: файли xlsx із ../riskua-inbox/amcu/
 #
 # POSTGRES_PASSWORD і RISKUA_BOT_TOKEN беруться з файла .env поруч (див. .env.example).
 
