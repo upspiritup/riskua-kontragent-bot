@@ -43,7 +43,7 @@ riskua/
 │   ├── edrpou.py  # перевірка коду ЄДРПОУ
 │   ├── rules/     # правила ризику, модуль на групу
 │   └── scoring.py # ваги та підсумковий бал
-├── ingest/        # набір -> база, модуль на набір: edr, debtors, tax, vat, sanctions
+├── ingest/        # набір -> база, модуль на набір: edr, debtors, sanctions, amcu
 ├── sources/       # живі конектори: prozorro, website
 ├── facts/         # рядки бази -> факти, модуль на групу
 ├── report/        # текст звіту для Telegram, пізніше PDF
@@ -190,7 +190,7 @@ Docker Compose, cron на сервері. Без Redis, Celery та ORM.
 | `health.py` | лишаємо |
 | `opendatabot_lookup.py`, `clarity_lookup.py`, `youcontrol_lookup.py` | замінюємо на ЄДР у базі |
 | `debtors_lookup.py` | замінюємо на набір реєстру боржників |
-| `tax_lookup.py` | розбір CSV лишається, завантаження за розкладом |
+| `tax_lookup.py` | прибираємо разом зі старими парсерами (1.12): набори ДПС заморожені, рішення 0.3 |
 | `prozorro_portal_search_source.py` | замінюємо на фільтр «Учасник» |
 | `check_storage.py` | замінюємо на таблицю `checks` |
 | `prozorro_sale_lookup.py` | відкладаємо до етапу 3 |
