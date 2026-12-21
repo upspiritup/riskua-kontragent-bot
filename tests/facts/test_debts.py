@@ -202,3 +202,18 @@ def test_code_missing_in_edr_still_gives_debts_without_name_check():
     facts = debt_facts(rows, None, AS_OF)
     assert values(facts, FactKind.ENFORCEMENT_TOTAL) == [3]
     assert values(facts, FactKind.DEBTOR_NAME_MISMATCH) == []
+
+
+def test_equal_counts_give_same_facts_in_any_row_order():
+    # Порядку груп база не гарантує (CI впіймав різний порядок класів із рівною кількістю).
+    rows = [
+        row("стягнення коштів", "ГУ ДПС у м. Києві", 2, "Управління заводів"),
+        row("стягнення коштів", "Господарський суд м. Києва", 2, "Корона-Сервіс"),
+    ]
+    facts = debt_facts(rows, "ТОВ «ПРИКЛАД»", AS_OF)
+    assert debt_facts(rows[::-1], "ТОВ «ПРИКЛАД»", AS_OF) == facts
+    assert values(facts, FactKind.ENFORCEMENT_BY_PUBLISHER) == [
+        DebtGroup(PublisherKind.COURT, 2),
+        DebtGroup(PublisherKind.TAX, 2),
+    ]
+    assert values(facts, FactKind.DEBTOR_NAME_MISMATCH) == ["Корона-Сервіс"]

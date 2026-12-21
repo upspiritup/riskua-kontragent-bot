@@ -64,6 +64,11 @@ def debt_category(category: str | None) -> DebtCategory:
     )
 
 
+def largest_first[K: str](counts: Counter[K]) -> list[tuple[K, int]]:
+    """Від найбільшого, за рівності — за кодом: порядку груп база не гарантує."""
+    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+
+
 def debt_facts(rows: Iterable[DebtCountRow], edr_name: str | None, as_of: date) -> tuple[Fact, ...]:
     """Факти групи debts. Немає проваджень — факт enforcement_total = 0: перевірено, боргів немає.
 
@@ -81,14 +86,14 @@ def debt_facts(rows: Iterable[DebtCountRow], edr_name: str | None, as_of: date) 
     # Класи — від найбільшого: так їх показує звіт.
     facts += [
         Fact(FactKind.ENFORCEMENT_BY_CATEGORY, DebtGroup(kind, count), Source.DEBTORS, as_of)
-        for kind, count in by_category.most_common()
+        for kind, count in largest_first(by_category)
     ]
     facts += [
         Fact(FactKind.ENFORCEMENT_BY_PUBLISHER, DebtGroup(kind, count), Source.DEBTORS, as_of)
-        for kind, count in by_publisher.most_common()
+        for kind, count in largest_first(by_publisher)
     ]
     # Коди в реєстрі боржників вносять люди: назва, не схожа на ЄДР, — «можливий збіг».
-    debtor_name = names.most_common(1)[0][0] if names else None
+    debtor_name = largest_first(names)[0][0] if names else None
     if edr_name and debtor_name and names_differ(debtor_name, edr_name):
         facts.append(Fact(FactKind.DEBTOR_NAME_MISMATCH, debtor_name, Source.DEBTORS, as_of))
     return tuple(facts)
