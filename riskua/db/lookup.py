@@ -1,7 +1,8 @@
 """Запити перевірки: читання бази для збору фактів за ЄДРПОУ.
 
 Функції приймають асинхронне з'єднання і повертають frozen-dataclass рядків, а не кортежі.
-Пул з'єднань створює той, хто викликає: у тестах — фікстура, у 1.9 — бот через usecases.
+Пул з'єднань дає check_pool, а відкриває той, хто викликає: у тестах — тест, у 1.9 — бот
+через usecases.
 Дати — за київським часом, як clock.today(): від них рахуються «станом на» і застарілість.
 """
 
@@ -14,10 +15,18 @@ from decimal import Decimal
 
 import psycopg
 from psycopg.rows import TupleRow, class_row
+from psycopg_pool import AsyncConnectionPool
 
 from riskua.clock import KYIV
 
 type AsyncConnection = psycopg.AsyncConnection[TupleRow]
+type Pool = AsyncConnectionPool[AsyncConnection]
+
+# Помилка бази, зокрема statement_timeout і порожній пул (PoolTimeout): facts/ ловить її, не
+# імпортуючи psycopg, і позначає групу «перевірити не вдалося».
+DatabaseError = psycopg.Error
+# Пул з'єднань бота — до 10 (правила, розділ 6).
+POOL_MAX_SIZE = 10
 
 # Запит до бази під час перевірки — до 2 с (правила, розділ 6): повільна таблиця робить
 # «перевірити не вдалося» для своєї групи, а не тримає весь звіт.
@@ -64,6 +73,14 @@ DEBTS = """
     FROM debtor_records
     WHERE edrpou = %(edrpou)s
     GROUP BY category, publisher, debtor_name
+"""
+# Усі рішення коду: «за останні три роки» — умова правила (1.7), бо «сьогодні» живе в Case.
+AMCU = """
+    SELECT decision_number, decision_date, authority, subject_name, court_case, court_result,
+           review_number, review_result
+    FROM amcu_records
+    WHERE edrpou = %(edrpou)s
+    ORDER BY decision_date DESC, decision_number
 """
 
 
@@ -125,6 +142,25 @@ class DebtCountRow:
     count: int
 
 
+@dataclass(frozen=True, slots=True)
+class AmcuRow:
+    """Рядок «Зведених відомостей» АМКУ: рішення, оскаржене в кількох судах, — кілька рядків."""
+
+    decision_number: str | None
+    decision_date: date
+    authority: str | None
+    subject_name: str | None
+    court_case: str | None
+    court_result: str | None
+    review_number: str | None
+    review_result: str | None
+
+
+def check_pool(url: str) -> Pool:
+    """Пул з'єднань перевірки, ще не відкритий: async with check_pool(url) as pool."""
+    return AsyncConnectionPool(url, max_size=POOL_MAX_SIZE, configure=configure, open=False)
+
+
 async def configure(conn: AsyncConnection) -> None:
     """Готує з'єднання перевірки: межа часу на запит. Для пулу — його configure."""
     await conn.execute(SET_STATEMENT_TIMEOUT)
@@ -170,4 +206,11 @@ async def debt_counts(conn: AsyncConnection, edrpou: str) -> tuple[DebtCountRow,
     """Відкриті провадження коду, згруповані базою; порожньо — проваджень немає."""
     async with conn.cursor(row_factory=class_row(DebtCountRow)) as cursor:
         await cursor.execute(DEBTS, {"edrpou": edrpou})
+        return tuple(await cursor.fetchall())
+
+
+async def amcu_rows(conn: AsyncConnection, edrpou: str) -> tuple[AmcuRow, ...]:
+    """Рядки АМКУ коду, від найновішого рішення; порожньо — рішень немає."""
+    async with conn.cursor(row_factory=class_row(AmcuRow)) as cursor:
+        await cursor.execute(AMCU, {"edrpou": edrpou})
         return tuple(await cursor.fetchall())
