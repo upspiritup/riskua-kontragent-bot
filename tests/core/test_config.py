@@ -82,6 +82,7 @@ def test_reads_process_environment_by_default(tmp_path, monkeypatch):
         ("RISKUA_LOG_LEVEL", "LOUD"),
         ("RISKUA_DATABASE_URL", "mysql://riskua@localhost/riskua"),
         ("RISKUA_BOT_TOKEN", "not a token"),
+        ("RISKUA_ADMIN_CHAT_ID", "@admin"),
     ],
 )
 def test_invalid_values_name_the_variable(key, value):
@@ -96,6 +97,8 @@ def test_require_fails_with_variable_name():
         Settings().require_database_url()
     with pytest.raises(ConfigError, match="RISKUA_INBOX_DIR"):
         Settings().require_inbox_dir()
+    with pytest.raises(ConfigError, match="RISKUA_ADMIN_CHAT_ID"):
+        Settings().require_admin_chat_id()
 
 
 def test_require_returns_value():
@@ -103,6 +106,12 @@ def test_require_returns_value():
     assert settings.require_bot_token() == TOKEN
     assert settings.require_database_url() == DATABASE_URL
     assert Settings(inbox_dir="/data/inbox").require_inbox_dir() == Path("/data/inbox")
+
+
+@pytest.mark.parametrize(("value", "chat_id"), [("123456789", 123456789), ("-100123", -100123)])
+def test_admin_chat_id_is_number_and_group_ids_are_negative(value, chat_id):
+    settings = load_settings({"RISKUA_ADMIN_CHAT_ID": f" {value} "}, dotenv_path=None)
+    assert settings.require_admin_chat_id() == chat_id
 
 
 def test_repr_hides_secrets():

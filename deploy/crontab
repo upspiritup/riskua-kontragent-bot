@@ -1,0 +1,7 @@
+# RiskUA: завантаження наборів щоночі, по черзі, з інтервалом у годину (на сервері 4 ГБ пам'яті).
+# Час — серверний. Якщо сервер в UTC (timedatectl), це 02:10, 03:10 і 04:10 за Києвом узимку
+# і на годину пізніше влітку; якщо в київському часі — 00:10, 01:10 і 02:10. Обидва — ніч.
+# ЄДР перший: його завантаження найдовше (≈ 13 хв). Встановлення — docs/schedule.md.
+10 0 * * * $HOME/riskua-kontragent-bot/deploy/ingest-cron.sh edr
+10 1 * * * $HOME/riskua-kontragent-bot/deploy/ingest-cron.sh debtors
+10 2 * * * $HOME/riskua-kontragent-bot/deploy/ingest-cron.sh amcu

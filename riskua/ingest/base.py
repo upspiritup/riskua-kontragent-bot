@@ -264,7 +264,7 @@ async def _load(conn: Connection, dataset: Dataset, context: Context) -> RunResu
         rows = counts[dataset.tables[0].name]
         minimum = max(1, int(previous.row_count * MIN_ROW_SHARE)) if previous else 1
         if rows < minimum:
-            # Сповіщення адміну — завдання 1.10; поки що помилка в журналі й код виходу.
+            # Код виходу 2: сповіщення адміну шле обгортка розкладу (deploy/ingest-cron.sh).
             log.error("ingest_rejected", extra={"dataset": dataset.key, "rows": rows})
             return replace(source, status="rejected", row_count=rows)
         replace_tables(conn, dataset.tables)

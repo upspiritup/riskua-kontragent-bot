@@ -20,6 +20,8 @@ DEFAULT_CONTACT = "https://github.com/upspiritup/riskua-kontragent-bot"
 DATABASE_SCHEMES = ("postgresql://", "postgres://")
 # Токен від BotFather: числовий id бота, двокрапка, латинські літери, цифри, _ і -.
 TOKEN_PATTERN = re.compile(r"\d+:[A-Za-z0-9_-]+")
+# Chat id у Telegram — ціле число; у груп воно від'ємне.
+CHAT_ID_PATTERN = re.compile(r"-?\d+")
 
 
 class ConfigError(RuntimeError):
@@ -36,6 +38,7 @@ class Settings:
     bot_token: str = field(default="", repr=False)
     database_url: str = field(default="", repr=False)
     inbox_dir: str = ""
+    admin_chat_id: str = ""
 
     def require_bot_token(self) -> str:
         """Токен бота; без нього бот не стартує."""
@@ -48,6 +51,10 @@ class Settings:
     def require_inbox_dir(self) -> Path:
         """Папка, куди власник кладе файли наборів, яких сервер не завантажує сам (АМКУ)."""
         return Path(_required(self.inbox_dir, "INBOX_DIR"))
+
+    def require_admin_chat_id(self) -> int:
+        """Кому бот шле сповіщення про збої завантаження наборів (docs/schedule.md)."""
+        return int(_required(self.admin_chat_id, "ADMIN_CHAT_ID"))
 
 
 def load_settings(
@@ -63,6 +70,7 @@ def load_settings(
         bot_token=values.get("BOT_TOKEN", ""),
         database_url=values.get("DATABASE_URL", ""),
         inbox_dir=values.get("INBOX_DIR", ""),
+        admin_chat_id=values.get("ADMIN_CHAT_ID", ""),
     )
     _validate(settings)
     return settings
@@ -91,6 +99,8 @@ def _validate(settings: Settings) -> None:
         raise ConfigError(f"{PREFIX}DATABASE_URL має починатися з postgresql://")
     if settings.bot_token and TOKEN_PATTERN.fullmatch(settings.bot_token) is None:
         raise ConfigError(f"{PREFIX}BOT_TOKEN не схожий на токен від @BotFather")
+    if settings.admin_chat_id and CHAT_ID_PATTERN.fullmatch(settings.admin_chat_id) is None:
+        raise ConfigError(f"{PREFIX}ADMIN_CHAT_ID має бути числом: chat id у Telegram")
 
 
 def _required(value: str, name: str) -> str:
