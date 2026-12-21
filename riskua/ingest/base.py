@@ -1,19 +1,21 @@
-"""Спільне для всіх наборів: файл на data.gov.ua, завантаження, запис у базу, журнал.
+"""Спільне для всіх наборів: файл на data.gov.ua чи в папці власника, запис у базу, журнал.
 
 Алгоритм — архітектура, розділ «Алгоритм завантаження набору»: файл не змінився — вихід;
 інакше завантаження на диск, розбір потоком, COPY у проміжні таблиці, перевірка кількості
 рядків і підміна робочих таблиць в одній транзакції. Кожен запуск лишає рядок у dataset_runs.
+Набір, якого сервер не може завантажити сам (АМКУ), бере файли з папки власника (Inbox).
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import shutil
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +50,10 @@ MIN_FREE_BYTES = 10 * 1024**3
 ERROR_MAX_CHARS = 500
 # Частина кодів у наборах без провідних нулів (docs/sources/edr.md): доповнюємо до 8 цифр.
 EDRPOU_LENGTH = 8
+# Код юрособи — 8 цифр, зрідка 9; 10 цифр — податковий номер людини (ФОП), такий запис не беремо.
+MAX_LEGAL_CODE_LENGTH = 9
+# Тимчасові файли Excel і приховані файли в папці власника — не файли набору.
+SKIPPED_PREFIXES = ("~$", ".")
 
 # Рядок набору: назва робочої таблиці і значення в порядку її колонок.
 type Row = tuple[str, Sequence[object]]
@@ -58,17 +64,36 @@ class IngestError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
-class Dataset:
-    """Набір на data.gov.ua: де лежить файл, у які таблиці йде і як розбирається.
+class Inbox:
+    """Файли набору кладе власник у папку на сервері: <RISKUA_INBOX_DIR>/<ключ набору>/.
 
+    Так вантажиться набір, якого сервер не може завантажити сам (АМКУ). Кроки 1–2 алгоритму
+    замінює папка: відбиток — хеш вмісту файлів (перейменування нічого не змінює), «станом на» —
+    найновіша з дат, які as_of читає з самих файлів. Файли власника лишаються на місці.
+    """
+
+    suffix: str
+    as_of: Callable[[Path], date]
+
+
+@dataclass(frozen=True, slots=True)
+class Dataset:
+    """Набір: звідки береться файл, у які таблиці йде і як розбирається.
+
+    Файл на data.gov.ua задають package_id і resource_name, файли від власника — inbox.
     Перша таблиця — головна: за кількістю її рядків перевіряється поріг MIN_ROW_SHARE.
     """
 
     key: str
-    package_id: str
-    resource_name: str
     tables: tuple[Table, ...]
     parse: Callable[[Path], Iterable[Row]]
+    package_id: str = ""
+    resource_name: str = ""
+    inbox: Inbox | None = None
+
+    def __post_init__(self) -> None:
+        if bool(self.package_id) == (self.inbox is not None):
+            raise ValueError(f"dataset_source: {self.key} needs package_id or inbox, not both")
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,17 +107,24 @@ class Resource:
 
 @dataclass(frozen=True, slots=True)
 class Context:
-    """Куди писати і чим завантажувати."""
+    """Куди писати, чим завантажувати і де папка з файлами від власника."""
 
     database_url: str
     workdir: Path
     http: HttpClient
+    inbox: Path | None = None
 
 
 def normalize_edrpou(value: str | None) -> str | None:
     """Код ЄДРПОУ з файла: лише цифри; коротший за 8 доповнюється нулями зліва."""
     value = (value or "").strip()
     return value.zfill(EDRPOU_LENGTH) if value.isdigit() else None
+
+
+def legal_code(value: str) -> str | None:
+    """Код ЄДРПОУ юрособи або None: порожньо, не цифри чи податковий номер людини."""
+    code = normalize_edrpou(value)
+    return code if code is not None and len(code) <= MAX_LEGAL_CODE_LENGTH else None
 
 
 def resource_stem(name: str) -> str:
@@ -137,6 +169,35 @@ async def find_resource(http: HttpClient, dataset: Dataset) -> Resource:
     return pick_resource(package, dataset.resource_name)
 
 
+def inbox_files(folder: Path, suffix: str) -> list[Path]:
+    """Файли набору в папці власника за розширенням, у сталому порядку."""
+    if not folder.is_dir():
+        raise IngestError(f"inbox_missing: {folder}")
+    files = sorted(
+        path
+        for path in folder.iterdir()
+        if path.is_file()
+        and path.suffix.lower() == suffix
+        and not path.name.startswith(SKIPPED_PREFIXES)
+    )
+    if not files:
+        raise IngestError(f"inbox_empty: {folder}")
+    return files
+
+
+def describe_inbox(folder: Path, inbox: Inbox) -> Resource:
+    """Файли в папці власника -> відбиток їхнього вмісту і дата найновішого знімка."""
+    files = inbox_files(folder, inbox.suffix)
+    digests = []
+    for path in files:
+        with path.open("rb") as file:
+            digests.append(hashlib.file_digest(file, "sha256").hexdigest())
+    fingerprint = hashlib.sha256(" ".join(sorted(digests)).encode()).hexdigest()
+    newest = max(inbox.as_of(path) for path in files)
+    # Дата без часу — північ UTC: тоді source_modified_at::date у базі дає той самий день.
+    return Resource(str(folder), datetime.combine(newest, time(), UTC), fingerprint)
+
+
 def require_free_space(folder: Path, minimum: int = MIN_FREE_BYTES) -> None:
     """Завантаження не стартує, якщо диск майже заповнений: база на тому самому диску."""
     free = shutil.disk_usage(folder).free
@@ -167,18 +228,35 @@ async def run(dataset: Dataset, context: Context) -> RunResult:
     return result
 
 
+async def _locate(dataset: Dataset, context: Context) -> tuple[Resource, Path | None]:
+    """Крок 1: який файл зараз у джерелі; для набору від власника — ще й папка з файлами."""
+    if dataset.inbox is None:
+        return await find_resource(context.http, dataset), None
+    if context.inbox is None:
+        raise IngestError(f"inbox_not_configured: {dataset.key}")
+    folder = context.inbox / dataset.key
+    return describe_inbox(folder, dataset.inbox), folder
+
+
+async def _download(dataset: Dataset, context: Context, resource: Resource) -> Path:
+    """Крок 2 для data.gov.ua: файл на диск."""
+    path = context.workdir / f"{dataset.key}-{dataset.resource_name}"
+    log.info("ingest_download", extra={"dataset": dataset.key, "url": resource.url})
+    await context.http.download(resource.url, path)
+    return path
+
+
 async def _load(conn: Connection, dataset: Dataset, context: Context) -> RunResult:
     """Кроки алгоритму; повертає результат для журналу."""
-    resource = await find_resource(context.http, dataset)
+    resource, folder = await _locate(dataset, context)
     source = RunResult("running", None, resource.url, resource.modified, resource.fingerprint)
     previous = last_loaded(conn, dataset.key)
     if previous is not None and previous.source_hash == resource.fingerprint:
         return replace(source, status="unchanged")
     context.workdir.mkdir(parents=True, exist_ok=True)
     require_free_space(context.workdir)
-    path = context.workdir / f"{dataset.key}-{dataset.resource_name}"
-    log.info("ingest_download", extra={"dataset": dataset.key, "url": resource.url})
-    await context.http.download(resource.url, path)
+    # Папку власника розбираємо на місці: завантажувати нічого.
+    path = folder if folder is not None else await _download(dataset, context, resource)
     create_staging(conn, dataset.tables)
     try:
         # Розбір — хвилини роботи процесора: в окремому потоці, щоб не тримати цикл подій.
@@ -192,7 +270,9 @@ async def _load(conn: Connection, dataset: Dataset, context: Context) -> RunResu
         replace_tables(conn, dataset.tables)
     finally:
         drop_staging(conn, dataset.tables)
-    path.unlink(missing_ok=True)
+    if folder is None:
+        # Файли власника не видаляємо: вони його, а контейнер бачить папку лише для читання.
+        path.unlink(missing_ok=True)
     return replace(source, status="loaded", row_count=rows)
 
 

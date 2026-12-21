@@ -79,6 +79,11 @@ services:
     restart: "no"
     environment:
       <<: *environment
+      RISKUA_INBOX_DIR: /data/inbox
+    # Файли наборів, яких сервер не може завантажити сам (АМКУ), кладе власник у папку поруч
+    # із репозиторієм, поза git: ../riskua-inbox/<набір>/. Контейнер її лише читає.
+    volumes:
+      - ../riskua-inbox:/data/inbox:ro
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -9,14 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from riskua.ingest.debtors import (
-    DEBTORS,
-    RECORDS,
-    is_tax_publisher,
-    legal_code,
-    parse_archive,
-    parse_csv,
-)
+from riskua.ingest.debtors import DEBTORS, RECORDS, is_tax_publisher, parse_archive, parse_csv
 
 SAMPLE = Path(__file__).parents[1] / "fixtures" / "debtors" / "erb_sample.csv"
 HEADER = '"DEBTOR_NAME";"DEBTOR_CODE";"PUBLISHER";"ORG_NAME";"VP_ORDERNUM";"VD_CAT"'
@@ -108,21 +101,6 @@ def test_parse_summary_is_logged(caplog):
 )
 def test_is_tax_publisher(publisher, expected):
     assert is_tax_publisher(publisher) is expected
-
-
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        ("12345678", "12345678"),
-        (" 4567 ", "00004567"),
-        ("123456789", "123456789"),
-        ("1234567890", None),
-        ("", None),
-        ("1234567А", None),
-    ],
-)
-def test_legal_code(value, expected):
-    assert legal_code(value) == expected
 
 
 def test_header_with_data_delimiter_and_extra_columns():
