@@ -5,6 +5,7 @@
 #   docker compose logs -f bot      журнал бота
 #   docker compose run --rm ingest edr   завантажити набір (ЄДР) у базу
 #   docker compose run --rm ingest amcu  АМКУ: файли xlsx із ../riskua-inbox/amcu/
+#   deploy/ingest-cron.sh edr            те саме за розкладом: журнал, сповіщення (docs/schedule.md)
 #
 # POSTGRES_PASSWORD і RISKUA_BOT_TOKEN беруться з файла .env поруч (див. .env.example).
 
@@ -66,6 +67,8 @@ services:
     environment:
       <<: *environment
       RISKUA_BOT_TOKEN: ${RISKUA_BOT_TOKEN:?задайте RISKUA_BOT_TOKEN у .env}
+      # Кому бот шле сповіщення про збої завантажень (python -m riskua.bot.notify).
+      RISKUA_ADMIN_CHAT_ID: ${RISKUA_ADMIN_CHAT_ID:-}
     depends_on:
       migrate:
         condition: service_completed_successfully
