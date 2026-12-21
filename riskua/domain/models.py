@@ -1,0 +1,222 @@
+"""Факти, прапорці й справа: спільна мова пакетів facts/, domain/rules/ і report/.
+
+Тут лише коди англійською (правила, розділ 4.8): значення з джерел перетворює на коди facts/,
+а текст для людей дає report/. Лише стандартна бібліотека.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from enum import StrEnum
+
+
+class Group(StrEnum):
+    """Сім груп фактів, правил і розділів звіту (правила, розділ 2)."""
+
+    IDENTITY = "identity"
+    OWNERSHIP = "ownership"
+    DEBTS = "debts"
+    COURTS = "courts"
+    SANCTIONS = "sanctions"
+    ACTIVITY = "activity"
+    WEBSITE = "website"
+
+
+class Source(StrEnum):
+    """Звідки факт. Код набору збігається з його назвою в dataset_runs."""
+
+    EDR = "edr"
+    DEBTORS = "debtors"
+    AMCU = "amcu"
+    SANCTIONS_NSDC = "sanctions_nsdc"
+
+
+class CheckState(StrEnum):
+    """Чи вдалося перевірити групу за одним джерелом."""
+
+    CHECKED = "checked"
+    UNAVAILABLE = "unavailable"  # база чи джерело не відповіли або набір ще не вантажили
+    STALE = "stale"  # набір застарів (правила, розділ 6)
+    NOT_CONNECTED = "not_connected"  # джерела ще немає в проєкті
+
+
+class CompanyState(StrEnum):
+    """Стан юрособи в ЄДР: поле STAN (docs/sources/edr.md)."""
+
+    REGISTERED = "registered"
+    REGISTERED_CERTIFICATE_INVALID = "registered_certificate_invalid"
+    TERMINATING = "terminating"
+    TERMINATED = "terminated"
+    CANCELLED = "cancelled"
+    BANKRUPTCY = "bankruptcy"
+    BANKRUPTCY_SANATION = "bankruptcy_sanation"
+    ARCHIVED = "archived"
+    UNKNOWN = "unknown"  # тексту немає у відповідності в facts/identity.py
+
+
+class Country(StrEnum):
+    """Країна особи з ЄДР. Окремо — лише ті, що потрібні правилам: сигнал «РФ чи Білорусь»."""
+
+    UA = "UA"
+    RU = "RU"
+    BY = "BY"
+    OTHER = "OTHER"
+    UNKNOWN = "UNKNOWN"  # країни в записі немає або вона не розібралася
+
+
+class FactKind(StrEnum):
+    """Вид факту. Кожен належить одній групі — FACT_GROUPS."""
+
+    # Запис ЄДР, вибраний для звіту.
+    COMPANY_NOT_FOUND = "company_not_found"
+    NAME = "name"
+    SHORT_NAME = "short_name"
+    LEGAL_FORM = "legal_form"
+    STATE = "state"
+    REGISTERED_ON = "registered_on"
+    AUTHORIZED_CAPITAL = "authorized_capital"
+    TERMINATED_ON = "terminated_on"
+    TERMINATION_STARTED_ON = "termination_started_on"
+    TERMINATION_REASON = "termination_reason"
+    BANKRUPTCY_ON = "bankruptcy_on"
+    BANKRUPTCY_STATE = "bankruptcy_state"
+    TAX_REGISTERED_ON = "tax_registered_on"
+    TAX_DEREGISTERED_ON = "tax_deregistered_on"
+    EDR_OTHER_RECORDS = "edr_other_records"
+    # Особи вибраного запису ЄДР.
+    SIGNER = "signer"
+    FOUNDER = "founder"
+    BENEFICIARY = "beneficiary"
+    BENEFICIARY_ABSENT = "beneficiary_absent"
+    PREDECESSOR = "predecessor"
+    ASSIGNEE = "assignee"
+
+
+FACT_GROUPS: Mapping[FactKind, Group] = {
+    FactKind.COMPANY_NOT_FOUND: Group.IDENTITY,
+    FactKind.NAME: Group.IDENTITY,
+    FactKind.SHORT_NAME: Group.IDENTITY,
+    FactKind.LEGAL_FORM: Group.IDENTITY,
+    FactKind.STATE: Group.IDENTITY,
+    FactKind.REGISTERED_ON: Group.IDENTITY,
+    FactKind.AUTHORIZED_CAPITAL: Group.IDENTITY,
+    FactKind.TERMINATED_ON: Group.IDENTITY,
+    FactKind.TERMINATION_STARTED_ON: Group.IDENTITY,
+    FactKind.TERMINATION_REASON: Group.IDENTITY,
+    FactKind.BANKRUPTCY_ON: Group.IDENTITY,
+    FactKind.BANKRUPTCY_STATE: Group.IDENTITY,
+    FactKind.TAX_REGISTERED_ON: Group.IDENTITY,
+    FactKind.TAX_DEREGISTERED_ON: Group.IDENTITY,
+    FactKind.EDR_OTHER_RECORDS: Group.IDENTITY,
+    FactKind.SIGNER: Group.OWNERSHIP,
+    FactKind.FOUNDER: Group.OWNERSHIP,
+    FactKind.BENEFICIARY: Group.OWNERSHIP,
+    FactKind.BENEFICIARY_ABSENT: Group.OWNERSHIP,
+    FactKind.PREDECESSOR: Group.OWNERSHIP,
+    FactKind.ASSIGNEE: Group.OWNERSHIP,
+}
+
+# Значення факту. Складені факти — невеликі класи нижче, а не словники: поля видно в коді.
+type FactValue = (
+    str | int | Decimal | date | bool | Person | tuple[FactValue, ...] | Mapping[str, FactValue]
+) | None
+
+
+@dataclass(frozen=True, slots=True)
+class Person:
+    """Особа чи юрособа з ЄДР: підписант, засновник, бенефіціар, попередник, правонаступник.
+
+    Заповнено те, що реєстр має для цієї ролі і що розібралося; решта — None.
+    """
+
+    name: str
+    position: str | None = None  # підписант: його роль
+    code: str | None = None  # код ЄДРПОУ юрособи
+    country: Country | None = None
+    share_percent: Decimal | None = None  # бенефіціар, %
+    contribution: Decimal | None = None  # засновник, грн
+
+
+@dataclass(frozen=True, slots=True)
+class Fact:
+    """Одне твердження джерела про компанію: що, яке значення, звідки і станом на коли.
+
+    as_of — дата, від якої звіт пише «станом на»: для наборів це дата файла в джерелі.
+    """
+
+    kind: FactKind
+    value: FactValue
+    source: Source
+    as_of: date
+    url: str | None = None
+
+    def __post_init__(self) -> None:
+        # Значення приходять із бази, де колонка може бути NULL, а типи під час роботи ніхто не
+        # перевіряє. Факт без джерела чи дати не створюється (правила, розділ 4.1).
+        source: object = self.source
+        as_of: object = self.as_of
+        if not isinstance(source, Source) or not isinstance(as_of, date):
+            raise ValueError(f"fact {self.kind} needs source and as_of: {source!r}, {as_of!r}")
+
+
+@dataclass(frozen=True, slots=True)
+class Coverage:
+    """Чи вдалося перевірити групу за одним джерелом і станом на коли.
+
+    reason — код причини, коли групу перевірити не вдалося (dataset_never_loaded тощо).
+    """
+
+    group: Group
+    source: Source
+    state: CheckState
+    as_of: date | None = None
+    reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Flag:
+    """Сигнал ризику від правила: код, група і види фактів, на яких він стоїть."""
+
+    code: str
+    group: Group
+    evidence: tuple[FactKind, ...] = ()
+
+
+# Порядок «гіршості»: група з кількома джерелами бере перший стан, який має хоч одне з них.
+WORST_FIRST = (CheckState.UNAVAILABLE, CheckState.STALE, CheckState.NOT_CONNECTED)
+
+
+@dataclass(frozen=True, slots=True)
+class Case:
+    """Усе, що правила знають про компанію: факти, стан перевірки груп і дата «сьогодні».
+
+    Правило не читає годинник (правила, розділ 4.3): «сьогодні» приходить у справі.
+    """
+
+    edrpou: str
+    today: date
+    facts: tuple[Fact, ...] = ()
+    coverage: tuple[Coverage, ...] = ()
+
+    def of(self, kind: FactKind) -> tuple[Fact, ...]:
+        """Усі факти цього виду в порядку збору."""
+        return tuple(fact for fact in self.facts if fact.kind == kind)
+
+    def first(self, kind: FactKind) -> Fact | None:
+        """Перший факт цього виду; None — даних немає."""
+        return next((fact for fact in self.facts if fact.kind == kind), None)
+
+    def state(self, group: Group) -> CheckState:
+        """Стан групи: checked, лише коли перевірено кожне її джерело.
+
+        Інакше — найгірший стан серед джерел, а група без жодного джерела — not_connected.
+        Звіт (правила, розділ 4.5): прапорець — «є сигнал», checked без прапорця — «сигналів
+        немає», решта — «перевірити не вдалося».
+        """
+        states = {item.state for item in self.coverage if item.group == group}
+        if not states:
+            return CheckState.NOT_CONNECTED
+        return next((state for state in WORST_FIRST if state in states), CheckState.CHECKED)
