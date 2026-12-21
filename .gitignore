@@ -223,3 +223,7 @@ data/checks/
 # Кеші перевірок нової версії
 .mypy_cache/
 .ruff_cache/
+
+# Справжні файли наборів (АМКУ тощо) у git не потрапляють; вигадані зразки — у tests/fixtures/.
+*.xlsx
+!tests/fixtures/**/*.xlsx

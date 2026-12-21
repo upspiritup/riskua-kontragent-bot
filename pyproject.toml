@@ -12,6 +12,7 @@ dependencies = [
     "aiogram>=3.20,<4",
     "httpx>=0.28,<1",
     "psycopg[binary]>=3.2,<4",
+    "python-calamine>=0.10,<1",
     "python-dotenv>=1.0,<2",
     "tzdata>=2024.1",
 ]
@@ -20,6 +21,7 @@ dependencies = [
 # ruff і mypy закріплені точно: нова версія може додати перевірки й зламати check.py.
 dev = [
     "mypy==2.4.1",
+    "openpyxl>=3.1,<4", # лише скрипт, що пише вигадані зразки xlsx для тестів
     "pytest>=8.3,<10",
     "pytest-cov>=6,<8",
     "ruff==0.17.5",
@@ -95,6 +97,7 @@ bot = ["riskua.db", "riskua.http", "riskua.sources", "riskua.ingest", "riskua.fa
 httpx = "http"
 psycopg = "db"
 psycopg_pool = "db"
+python_calamine = "ingest"
 aiogram = "bot"
 
 [tool.riskua.imports.single_place]
