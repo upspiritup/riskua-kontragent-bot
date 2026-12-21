@@ -1,0 +1,132 @@
+"""Справа за ЄДРПОУ: факти всіх груп і стан перевірки кожної.
+
+Три джерела читаються паралельно, кожне своїм з'єднанням із пулу. Помилка запиту до одного
+(зокрема statement_timeout 2 с чи порожній пул) робить його групи «перевірити не вдалося», а
+решта справи збирається (архітектура, незмінне правило 6). «Сьогодні» приходить параметром.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import date
+
+from riskua.db.lookup import (
+    AmcuRow,
+    AsyncConnection,
+    CompanyRow,
+    DatabaseError,
+    DebtCountRow,
+    Freshness,
+    PersonRow,
+    Pool,
+    amcu_rows,
+    company_persons,
+    dataset_freshness,
+    debt_counts,
+    find_company,
+)
+from riskua.domain.models import Case, CheckState, Coverage, Fact, Group, Source
+from riskua.facts.debts import debt_facts
+from riskua.facts.freshness import coverage
+from riskua.facts.identity import INACTIVE_STATES, identity_facts
+from riskua.facts.ownership import ownership_facts
+from riskua.facts.sanctions import NSDC_COVERAGE, amcu_facts
+
+log = logging.getLogger(__name__)
+
+QUERY_FAILED = "query_failed"
+
+
+@dataclass(frozen=True, slots=True)
+class EdrRows:
+    """Що прочитано з ЄДР: вибраний запис і його особи."""
+
+    company: CompanyRow | None
+    persons: tuple[PersonRow, ...]
+
+
+async def read_edr(conn: AsyncConnection, edrpou: str) -> tuple[Freshness, EdrRows]:
+    freshness = await dataset_freshness(conn, Source.EDR)
+    company = await find_company(conn, edrpou, INACTIVE_STATES)
+    persons = await company_persons(conn, company) if company else ()
+    return freshness, EdrRows(company, persons)
+
+
+async def read_debts(
+    conn: AsyncConnection, edrpou: str
+) -> tuple[Freshness, tuple[DebtCountRow, ...]]:
+    return await dataset_freshness(conn, Source.DEBTORS), await debt_counts(conn, edrpou)
+
+
+async def read_amcu(conn: AsyncConnection, edrpou: str) -> tuple[Freshness, tuple[AmcuRow, ...]]:
+    return await dataset_freshness(conn, Source.AMCU), await amcu_rows(conn, edrpou)
+
+
+async def guarded[T](
+    pool: Pool, read: Callable[[AsyncConnection, str], Awaitable[T]], edrpou: str
+) -> T | None:
+    """Результат читання або None, якщо база не відповіла: тоді групи — «не вдалося»."""
+    try:
+        async with pool.connection() as conn:
+            return await read(conn, edrpou)
+    except DatabaseError:
+        # Лише код і назва кроку (правила, розділ 11); текст помилки — для адміна.
+        extra = {"edrpou": edrpou, "step": read.__name__}
+        log.warning("check_query_failed", extra=extra, exc_info=True)
+        return None
+
+
+def part[R](
+    result: tuple[Freshness, R] | None,
+    source: Source,
+    groups: tuple[Group, ...],
+    today: date,
+    build: Callable[[R, date], tuple[Fact, ...]],
+) -> tuple[tuple[Fact, ...], list[Coverage]]:
+    """Факти й стан груп одного джерела. Набір не вантажили чи база не відповіла — фактів немає."""
+    if result is None:
+        failed = CheckState.UNAVAILABLE
+        return (), [Coverage(group, source, failed, reason=QUERY_FAILED) for group in groups]
+    freshness, rows = result
+    states = [coverage(group, source, freshness, today) for group in groups]
+    if freshness.file_date is None:
+        return (), states
+    return build(rows, freshness.file_date), states
+
+
+def edr_facts(rows: EdrRows, as_of: date) -> tuple[Fact, ...]:
+    return identity_facts(rows.company, as_of) + ownership_facts(rows.persons, as_of)
+
+
+async def collect_case(pool: Pool, edrpou: str, today: date) -> Case:
+    """Усі факти й стан груп для коду ЄДРПОУ (8 цифр)."""
+    edr, debts, amcu = await asyncio.gather(
+        guarded(pool, read_edr, edrpou),
+        guarded(pool, read_debts, edrpou),
+        guarded(pool, read_amcu, edrpou),
+    )
+    # Назви з боржників і АМКУ порівнюються з ЄДР; кода в ЄДР немає — не порівнюються.
+    edr_name = edr[1].company.name if edr and edr[1].company else None
+    parts = (
+        part(edr, Source.EDR, (Group.IDENTITY, Group.OWNERSHIP), today, edr_facts),
+        part(
+            debts,
+            Source.DEBTORS,
+            (Group.DEBTS,),
+            today,
+            lambda rows, as_of: debt_facts(rows, edr_name, as_of),
+        ),
+        part(
+            amcu,
+            Source.AMCU,
+            (Group.SANCTIONS,),
+            today,
+            lambda rows, as_of: amcu_facts(rows, edr_name, as_of),
+        ),
+    )
+    facts = tuple(fact for found, _ in parts for fact in found)
+    states = (*(state for _, found in parts for state in found), NSDC_COVERAGE)
+    return Case(edrpou, today, facts, states)

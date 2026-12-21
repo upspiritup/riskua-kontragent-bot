@@ -12,6 +12,7 @@ import pytest
 from riskua.db.lookup import (
     CompanyRow,
     Freshness,
+    amcu_rows,
     company_persons,
     configure,
     dataset_freshness,
@@ -311,3 +312,29 @@ def test_thousand_proceedings_are_grouped_by_database(database):
 def test_code_without_proceedings_has_no_groups(database):
     add_proceedings(database, [("11111111", "ІНШЕ", "1", "стягнення коштів", "ВДВС", "суд")])
     assert run(database, lambda conn: debt_counts(conn, CODE)) == ()
+
+
+INSERT_AMCU = """
+    INSERT INTO amcu_records
+        (edrpou, subject_name, decision_number, decision_date, authority, court_name, as_of)
+    VALUES (%s, 'ТОВ "ПРИКЛАД"', %s, %s, 'АМКУ', %s, '2026-12-04')
+"""
+
+
+def test_amcu_rows_newest_decision_first(database):
+    with psycopg.connect(database, autocommit=True) as conn:
+        conn.cursor().executemany(
+            INSERT_AMCU,
+            [
+                (CODE, "7-р/к", date(2019, 7, 19), None),
+                (CODE, "52/1-р/к", date(2025, 3, 4), "Господарський суд м. Києва"),
+                (CODE, "52/1-р/к", date(2025, 3, 4), "Північний апеляційний господарський суд"),
+                ("11111111", "1-р/к", date(2026, 1, 1), None),
+            ],
+        )
+    rows = run(database, lambda conn: amcu_rows(conn, CODE))
+    assert [(row.decision_number, row.decision_date) for row in rows] == [
+        ("52/1-р/к", date(2025, 3, 4)),
+        ("52/1-р/к", date(2025, 3, 4)),
+        ("7-р/к", date(2019, 7, 19)),
+    ]

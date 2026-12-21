@@ -121,6 +121,9 @@ class FactKind(StrEnum):
     ENFORCEMENT_BY_CATEGORY = "enforcement_by_category"
     ENFORCEMENT_BY_PUBLISHER = "enforcement_by_publisher"
     DEBTOR_NAME_MISMATCH = "debtor_name_mismatch"
+    # Рішення АМКУ про змову на торгах.
+    AMCU_DECISION = "amcu_decision"
+    AMCU_NAME_MISMATCH = "amcu_name_mismatch"
 
 
 FACT_GROUPS: Mapping[FactKind, Group] = {
@@ -149,6 +152,8 @@ FACT_GROUPS: Mapping[FactKind, Group] = {
     FactKind.ENFORCEMENT_BY_CATEGORY: Group.DEBTS,
     FactKind.ENFORCEMENT_BY_PUBLISHER: Group.DEBTS,
     FactKind.DEBTOR_NAME_MISMATCH: Group.DEBTS,
+    FactKind.AMCU_DECISION: Group.SANCTIONS,
+    FactKind.AMCU_NAME_MISMATCH: Group.SANCTIONS,
 }
 
 # Значення факту. Складені факти — невеликі класи нижче, а не словники: поля видно в коді.
@@ -160,6 +165,7 @@ type FactValue = (
     | bool
     | Person
     | DebtGroup
+    | AmcuDecision
     | tuple[FactValue, ...]
     | Mapping[str, FactValue]
     | None
@@ -187,6 +193,21 @@ class DebtGroup:
 
     kind: DebtCategory | PublisherKind
     count: int
+
+
+@dataclass(frozen=True, slots=True)
+class AmcuDecision:
+    """Рішення АМКУ про змову на торгах: одне, скільки б судів його не розглядало.
+
+    overturned — суд чи перегляд, схоже, скасував рішення: звіт пише «оскаржене, можливо
+    скасоване», і на бал воно не впливає (рішення 3 у docs/tasks/1.6.md).
+    """
+
+    number: str | None
+    decided_on: date
+    authority: str | None
+    appealed: bool  # є судова справа чи перегляд органом Комітету
+    overturned: bool
 
 
 @dataclass(frozen=True, slots=True)
