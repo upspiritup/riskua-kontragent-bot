@@ -1,21 +1,43 @@
-"""Тести riskua/db/lookup.py з базою: свіжість наборів за журналом dataset_runs."""
+"""Тести riskua/db/lookup.py з базою: свіжість наборів, вибір запису ЄДР, особи запису."""
 
 from __future__ import annotations
 
 import asyncio
 from datetime import date
+from decimal import Decimal
 
 import psycopg
 import pytest
 
-from riskua.db.lookup import Freshness, dataset_freshness
+from riskua.db.lookup import (
+    CompanyRow,
+    Freshness,
+    company_persons,
+    configure,
+    dataset_freshness,
+    find_company,
+)
 from riskua.db.migrate import apply_pending, discover
+from riskua.domain.models import CompanyState, Country, Fact, FactKind, Person, Source
+from riskua.facts.identity import INACTIVE_STATES, identity_facts
+from riskua.facts.ownership import ownership_facts
 
 pytestmark = pytest.mark.db
 
+CODE = "00032129"
 INSERT_RUN = """
     INSERT INTO dataset_runs (dataset, status, started_at, finished_at, source_modified_at)
     VALUES (%s, %s, %s, %s, %s)
+"""
+INSERT_COMPANY = """
+    INSERT INTO companies (record, edrpou, name, state, registered_on)
+    VALUES (%s, %s, %s, %s, %s)
+"""
+INSERT_PERSON = """
+    INSERT INTO company_persons
+        (company_record, edrpou, role, name, code, position, country, share_percent, raw)
+    VALUES (%(record)s, %(edrpou)s, %(role)s, %(name)s, %(code)s, %(position)s, %(country)s,
+            %(share_percent)s, %(raw)s)
 """
 
 
@@ -33,13 +55,38 @@ def add_runs(database_url: str, *runs: tuple) -> None:
             conn.execute(INSERT_RUN, run)
 
 
-def freshness(database_url: str, dataset: str) -> Freshness:
-    async def go() -> Freshness:
+def add_companies(database_url: str, *companies: tuple, edrpou: str = CODE) -> None:
+    """Записи ЄДР одного коду: (RECORD, STAN, дата реєстрації)."""
+    with psycopg.connect(database_url, autocommit=True) as conn:
+        for record, state, registered_on in companies:
+            values = (record, edrpou, f"ЗАПИС {record}", state, registered_on)
+            conn.execute(INSERT_COMPANY, values)
+
+
+def add_person(database_url: str, record: int, role: str, name: str | None, **fields) -> None:
+    columns = dict.fromkeys(("code", "position", "country", "share_percent", "raw"))
+    params = {**columns, **fields, "record": record, "edrpou": CODE, "role": role, "name": name}
+    with psycopg.connect(database_url, autocommit=True) as conn:
+        conn.execute(INSERT_PERSON, params)
+
+
+def run(database_url: str, call):
+    """Виконує call(з'єднання) в асинхронному з'єднанні, як перевірка."""
+
+    async def go():
         async with await psycopg.AsyncConnection.connect(database_url) as conn:
-            return await dataset_freshness(conn, dataset)
+            return await call(conn)
 
     # Асинхронний psycopg не працює з ProactorEventLoop — типовим циклом Windows.
     return asyncio.run(go(), loop_factory=asyncio.SelectorEventLoop)
+
+
+def freshness(database_url: str, dataset: str) -> Freshness:
+    return run(database_url, lambda conn: dataset_freshness(conn, dataset))
+
+
+def chosen(database_url: str, edrpou: str = CODE) -> CompanyRow | None:
+    return run(database_url, lambda conn: find_company(conn, edrpou, INACTIVE_STATES))
 
 
 def test_never_loaded_dataset_has_no_dates(database):
@@ -90,3 +137,112 @@ def test_loaded_without_file_date_uses_load_day(database):
         ("amcu", "loaded", "2026-12-06 10:00Z", "2026-12-06 10:01Z", None),
     )
     assert freshness(database, "amcu") == Freshness(date(2026, 12, 6), date(2026, 12, 6))
+
+
+def test_unknown_code_has_no_record(database):
+    add_companies(database, (1, "зареєстровано", date(2010, 1, 1)))
+    assert chosen(database, "99999999") is None
+
+
+@pytest.mark.parametrize("inactive", ["припинено", "скасовано", "архівний"])
+def test_active_record_beats_newer_inactive_one(database, inactive):
+    add_companies(database, (1, "зареєстровано", date(2001, 1, 1)), (2, inactive, date(2020, 1, 1)))
+    company = chosen(database)
+    assert (company.record, company.other_records) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    "active",
+    [
+        "в стані припинення",
+        "порушено справу про банкрутство",
+        "порушено справу про банкрутство (санація)",
+        "зареєстровано, свідоцтво про державну реєстрацію недійсне",
+    ],
+)
+def test_terminating_and_bankrupt_records_are_active(database, active):
+    add_companies(database, (1, active, date(2001, 1, 1)), (2, "припинено", date(2020, 1, 1)))
+    assert chosen(database).record == 1
+
+
+def test_latest_registration_wins_among_terminated(database):
+    add_companies(
+        database,
+        (1, "припинено", date(2010, 1, 1)),
+        (2, "припинено", date(2015, 1, 1)),
+        (3, "припинено", None),
+    )
+    company = chosen(database)
+    assert (company.record, company.other_records) == (2, 2)
+
+
+def test_latest_registration_wins_among_active(database):
+    # 337 кодів мають кілька чинних записів (сервер, 21.12.2026).
+    add_companies(
+        database, (1, "зареєстровано", date(2015, 1, 1)), (2, "зареєстровано", date(2003, 1, 1))
+    )
+    assert chosen(database).record == 1
+
+
+def test_equal_dates_larger_record_wins(database):
+    add_companies(
+        database, (5, "зареєстровано", date(2015, 1, 1)), (7, "зареєстровано", date(2015, 1, 1))
+    )
+    assert chosen(database).record == 7
+
+
+def test_other_codes_are_not_counted(database):
+    add_companies(database, (1, "зареєстровано", date(2010, 1, 1)))
+    add_companies(database, (2, "зареєстровано", date(2010, 1, 1)), edrpou="11111111")
+    assert chosen(database).other_records == 0
+
+
+def test_persons_of_chosen_record_only(database):
+    add_companies(database, (1, "зареєстровано", date(2010, 1, 1)), (2, "припинено", None))
+    add_person(database, 1, "signer", "ІВАНЕНКО ІВАН", position="керівник")
+    add_person(database, 2, "signer", "ПЕТРЕНКО ПЕТРО", position="керівник")
+
+    async def call(conn):
+        company = await find_company(conn, CODE, INACTIVE_STATES)
+        return await company_persons(conn, company)
+
+    persons = run(database, call)
+    assert [(person.role, person.name) for person in persons] == [("signer", "ІВАНЕНКО ІВАН")]
+
+
+def test_statement_timeout_is_two_seconds(database):
+    async def call(conn):
+        await configure(conn)
+        cursor = await conn.execute("SHOW statement_timeout")
+        return (await cursor.fetchone())[0]
+
+    assert run(database, call) == "2s"
+
+
+def test_company_in_database_gives_expected_facts(database):
+    as_of = date(2026, 11, 10)
+    add_companies(database, (1, "зареєстровано", date(2015, 3, 2)), (2, "припинено", None))
+    add_person(database, 1, "signer", "ІВАНЕНКО ІВАН", position="керівник")
+    add_person(database, 1, "founder", "ТОВ «ВЛАСНИК»", code="12345678", country="Білорусь")
+    add_person(
+        database, 1, "beneficiary", "ІВАНЕНКО ІВАН", country="Україна", share_percent=Decimal(100)
+    )
+    add_person(database, 1, "member", "ПЕТРЕНКО ПЕТРО", position="голова правління")
+
+    async def call(conn):
+        company = await find_company(conn, CODE, INACTIVE_STATES)
+        persons = await company_persons(conn, company)
+        return identity_facts(company, as_of) + ownership_facts(persons, as_of)
+
+    assert run(database, call) == tuple(
+        Fact(kind, value, Source.EDR, as_of)
+        for kind, value in [
+            (FactKind.NAME, "ЗАПИС 1"),
+            (FactKind.STATE, CompanyState.REGISTERED),
+            (FactKind.REGISTERED_ON, date(2015, 3, 2)),
+            (FactKind.EDR_OTHER_RECORDS, 1),
+            (FactKind.BENEFICIARY, Person("ІВАНЕНКО ІВАН", country=Country.UA, share_percent=100)),
+            (FactKind.FOUNDER, Person("ТОВ «ВЛАСНИК»", code="12345678", country=Country.BY)),
+            (FactKind.SIGNER, Person("ІВАНЕНКО ІВАН", position="керівник")),
+        ]
+    )

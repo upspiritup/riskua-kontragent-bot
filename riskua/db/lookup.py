@@ -7,15 +7,21 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from decimal import Decimal
 
 import psycopg
-from psycopg.rows import TupleRow
+from psycopg.rows import TupleRow, class_row
 
 from riskua.clock import KYIV
 
 type AsyncConnection = psycopg.AsyncConnection[TupleRow]
+
+# Запит до бази під час перевірки — до 2 с (правила, розділ 6): повільна таблиця робить
+# «перевірити не вдалося» для своєї групи, а не тримає весь звіт.
+SET_STATEMENT_TIMEOUT = "SET statement_timeout = '2s'"
 
 # Дата файла — з останнього завантаження, яке підмінило таблиці; якщо джерело не дало дати
 # файла, — день самого завантаження. Вдала перевірка — loaded або unchanged: ми переконалися,
@@ -29,6 +35,27 @@ FRESHNESS = """
         (SELECT finished_at
          FROM dataset_runs WHERE dataset = %(dataset)s AND status IN ('loaded', 'unchanged')
          ORDER BY started_at DESC LIMIT 1)
+"""
+# Кілька записів ЄДР за одним кодом (рішення 1 у docs/tasks/1.6.md): спершу чинний, далі —
+# з найпізнішою датою реєстрації, за рівності — більший RECORD. Запис без стану чи дати — в
+# кінці своєї групи. count(*) OVER () рахується до LIMIT: це всі записи коду.
+COMPANY = """
+    SELECT record, edrpou, name, short_name, legal_form, state, registered_on,
+           authorized_capital, terminated_on, termination_started_on, termination_reason,
+           bankruptcy_on, bankruptcy_state, tax_registered_on, tax_deregistered_on,
+           count(*) OVER () - 1 AS other_records
+    FROM companies
+    WHERE edrpou = %(edrpou)s
+    ORDER BY state <> ALL(%(inactive)s) DESC NULLS LAST, registered_on DESC NULLS LAST,
+             record DESC
+    LIMIT 1
+"""
+# Лише вибраний запис, а не всі записи коду: в іншого RECORD — інші засновники.
+PERSONS = """
+    SELECT role, name, code, position, country, share_percent, contribution, raw
+    FROM company_persons
+    WHERE edrpou = %(edrpou)s AND company_record = %(record)s
+    ORDER BY role, name, raw
 """
 
 
@@ -44,6 +71,48 @@ class Freshness:
     checked_on: date | None
 
 
+@dataclass(frozen=True, slots=True)
+class CompanyRow:
+    """Запис ЄДР, вибраний для звіту, і скільки ще записів має той самий код."""
+
+    record: int
+    edrpou: str
+    name: str
+    short_name: str | None
+    legal_form: str | None
+    state: str | None  # STAN, як у реєстрі
+    registered_on: date | None
+    authorized_capital: Decimal | None
+    terminated_on: date | None
+    termination_started_on: date | None
+    termination_reason: str | None
+    bankruptcy_on: date | None
+    bankruptcy_state: str | None
+    tax_registered_on: date | None
+    tax_deregistered_on: date | None
+    other_records: int
+
+
+@dataclass(frozen=True, slots=True)
+class PersonRow:
+    """Особа запису ЄДР: сирий текст і те, що з нього розібрало завантаження."""
+
+    role: str
+    name: str | None  # None: бенефіціара не вказано, причина — у raw
+    code: str | None
+    position: str | None
+    country: str | None  # як записано в реєстрі
+    share_percent: Decimal | None
+    contribution: Decimal | None
+    raw: str | None
+
+
+async def configure(conn: AsyncConnection) -> None:
+    """Готує з'єднання перевірки: межа часу на запит. Для пулу — його configure."""
+    await conn.execute(SET_STATEMENT_TIMEOUT)
+    await conn.commit()
+
+
 def kyiv_date(moment: datetime | None) -> date | None:
     """День за київським часом для моменту з бази (timestamptz)."""
     return moment.astimezone(KYIV).date() if moment else None
@@ -55,3 +124,25 @@ async def dataset_freshness(conn: AsyncConnection, dataset: str) -> Freshness:
     row = await cursor.fetchone()
     file_moment, checked_moment = row if row else (None, None)
     return Freshness(kyiv_date(file_moment), kyiv_date(checked_moment))
+
+
+async def find_company(
+    conn: AsyncConnection, edrpou: str, inactive_states: Sequence[str]
+) -> CompanyRow | None:
+    """Запис ЄДР для звіту; None — кода немає в ЄДР.
+
+    inactive_states — тексти STAN нечинних записів: відповідність текстів кодам живе в
+    facts/identity.py, а не дублюється тут.
+    """
+    params = {"edrpou": edrpou, "inactive": list(inactive_states)}
+    async with conn.cursor(row_factory=class_row(CompanyRow)) as cursor:
+        await cursor.execute(COMPANY, params)
+        return await cursor.fetchone()
+
+
+async def company_persons(conn: AsyncConnection, company: CompanyRow) -> tuple[PersonRow, ...]:
+    """Особи вибраного запису ЄДР: засновники, бенефіціари, підписанти, зв'язки."""
+    params = {"edrpou": company.edrpou, "record": company.record}
+    async with conn.cursor(row_factory=class_row(PersonRow)) as cursor:
+        await cursor.execute(PERSONS, params)
+        return tuple(await cursor.fetchall())
