@@ -67,6 +67,29 @@ class Country(StrEnum):
     UNKNOWN = "UNKNOWN"  # країни в записі немає або вона не розібралася
 
 
+class PublisherKind(StrEnum):
+    """Хто видав виконавчий документ (рішення 2 у docs/tasks/1.6.md)."""
+
+    COURT = "court"
+    TAX = "tax"  # ДПС і її попередники
+    PENSION = "pension"  # Пенсійний фонд
+    OTHER = "other"
+
+
+class DebtCategory(StrEnum):
+    """Клас категорії стягнення VD_CAT; відповідність текстів — у facts/debts.py."""
+
+    STATE_BUDGET = "state_budget"
+    WAGES = "wages"
+    COURT_FEE = "court_fee"
+    ENFORCEMENT_FEE = "enforcement_fee"
+    UTILITIES = "utilities"
+    CREDIT = "credit"
+    PROPERTY = "property"  # звернення стягнення на майно
+    ADMIN_FINE = "admin_fine"
+    OTHER = "other"
+
+
 class FactKind(StrEnum):
     """Вид факту. Кожен належить одній групі — FACT_GROUPS."""
 
@@ -93,6 +116,11 @@ class FactKind(StrEnum):
     BENEFICIARY_ABSENT = "beneficiary_absent"
     PREDECESSOR = "predecessor"
     ASSIGNEE = "assignee"
+    # Відкриті виконавчі провадження.
+    ENFORCEMENT_TOTAL = "enforcement_total"
+    ENFORCEMENT_BY_CATEGORY = "enforcement_by_category"
+    ENFORCEMENT_BY_PUBLISHER = "enforcement_by_publisher"
+    DEBTOR_NAME_MISMATCH = "debtor_name_mismatch"
 
 
 FACT_GROUPS: Mapping[FactKind, Group] = {
@@ -117,12 +145,25 @@ FACT_GROUPS: Mapping[FactKind, Group] = {
     FactKind.BENEFICIARY_ABSENT: Group.OWNERSHIP,
     FactKind.PREDECESSOR: Group.OWNERSHIP,
     FactKind.ASSIGNEE: Group.OWNERSHIP,
+    FactKind.ENFORCEMENT_TOTAL: Group.DEBTS,
+    FactKind.ENFORCEMENT_BY_CATEGORY: Group.DEBTS,
+    FactKind.ENFORCEMENT_BY_PUBLISHER: Group.DEBTS,
+    FactKind.DEBTOR_NAME_MISMATCH: Group.DEBTS,
 }
 
 # Значення факту. Складені факти — невеликі класи нижче, а не словники: поля видно в коді.
 type FactValue = (
-    str | int | Decimal | date | bool | Person | tuple[FactValue, ...] | Mapping[str, FactValue]
-) | None
+    str
+    | int
+    | Decimal
+    | date
+    | bool
+    | Person
+    | DebtGroup
+    | tuple[FactValue, ...]
+    | Mapping[str, FactValue]
+    | None
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +179,14 @@ class Person:
     country: Country | None = None
     share_percent: Decimal | None = None  # бенефіціар, %
     contribution: Decimal | None = None  # засновник, грн
+
+
+@dataclass(frozen=True, slots=True)
+class DebtGroup:
+    """Скільки відкритих проваджень має клас: категорії стягнення чи того, хто видав документ."""
+
+    kind: DebtCategory | PublisherKind
+    count: int
 
 
 @dataclass(frozen=True, slots=True)

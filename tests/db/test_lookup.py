@@ -15,10 +15,22 @@ from riskua.db.lookup import (
     company_persons,
     configure,
     dataset_freshness,
+    debt_counts,
     find_company,
 )
 from riskua.db.migrate import apply_pending, discover
-from riskua.domain.models import CompanyState, Country, Fact, FactKind, Person, Source
+from riskua.domain.models import (
+    CompanyState,
+    Country,
+    DebtCategory,
+    DebtGroup,
+    Fact,
+    FactKind,
+    Person,
+    PublisherKind,
+    Source,
+)
+from riskua.facts.debts import debt_facts
 from riskua.facts.identity import INACTIVE_STATES, identity_facts
 from riskua.facts.ownership import ownership_facts
 
@@ -32,6 +44,11 @@ INSERT_RUN = """
 INSERT_COMPANY = """
     INSERT INTO companies (record, edrpou, name, state, registered_on)
     VALUES (%s, %s, %s, %s, %s)
+"""
+COPY_DEBTS = """
+    COPY debtor_records
+        (edrpou, debtor_name, proceeding_number, category, enforcement_office, publisher)
+    FROM STDIN
 """
 INSERT_PERSON = """
     INSERT INTO company_persons
@@ -246,3 +263,51 @@ def test_company_in_database_gives_expected_facts(database):
             (FactKind.SIGNER, Person("ІВАНЕНКО ІВАН", position="керівник")),
         ]
     )
+
+
+def add_proceedings(database_url: str, rows: list[tuple]) -> None:
+    """Провадження одним COPY, як їх пише завантаження."""
+    with (
+        psycopg.connect(database_url, autocommit=True) as conn,
+        conn.cursor() as cursor,
+        cursor.copy(COPY_DEBTS) as copy,
+    ):
+        for values in rows:
+            copy.write_row(values)
+
+
+def test_thousand_proceedings_are_grouped_by_database(database):
+    court, tax = "Господарський суд м. Києва", "ГУ ДПС у м. Києві"
+    rows = [
+        (
+            CODE,
+            "ТОВ «ПРИКЛАД»",
+            str(number),
+            "стягнення судового збору" if number % 4 == 0 else "стягнення коштів",
+            "ВДВС",
+            court if number % 2 else tax,
+        )
+        for number in range(1000)
+    ]
+    add_proceedings(database, [*rows, ("11111111", "ІНШЕ", "1", "стягнення коштів", "ВДВС", court)])
+    groups = run(database, lambda conn: debt_counts(conn, CODE))
+    assert {(group.category, group.publisher): group.count for group in groups} == {
+        ("стягнення судового збору", tax): 250,
+        ("стягнення коштів", tax): 250,
+        ("стягнення коштів", court): 500,
+    }
+    facts = debt_facts(
+        groups, "ТОВАРИСТВО З ОБМЕЖЕНОЮ ВІДПОВІДАЛЬНІСТЮ «ПРИКЛАД»", date(2026, 11, 13)
+    )
+    assert [(fact.kind, fact.value) for fact in facts] == [
+        (FactKind.ENFORCEMENT_TOTAL, 1000),
+        (FactKind.ENFORCEMENT_BY_CATEGORY, DebtGroup(DebtCategory.OTHER, 750)),
+        (FactKind.ENFORCEMENT_BY_CATEGORY, DebtGroup(DebtCategory.COURT_FEE, 250)),
+        (FactKind.ENFORCEMENT_BY_PUBLISHER, DebtGroup(PublisherKind.COURT, 500)),
+        (FactKind.ENFORCEMENT_BY_PUBLISHER, DebtGroup(PublisherKind.TAX, 500)),
+    ]
+
+
+def test_code_without_proceedings_has_no_groups(database):
+    add_proceedings(database, [("11111111", "ІНШЕ", "1", "стягнення коштів", "ВДВС", "суд")])
+    assert run(database, lambda conn: debt_counts(conn, CODE)) == ()
