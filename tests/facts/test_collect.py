@@ -28,7 +28,8 @@ from riskua.domain.models import (
     PublisherKind,
     Source,
 )
-from riskua.facts.collect import QUERY_FAILED, collect_case
+from riskua.facts import collect as collect_module
+from riskua.facts.collect import LINKS_FAILED, QUERY_FAILED, collect_case
 
 pytestmark = pytest.mark.db
 
@@ -243,3 +244,36 @@ def test_branch_code_gets_parent_company(database):
     assert values(case, FactKind.BRANCH_OF) == [
         Person('ТОВАРИСТВО З ОБМЕЖЕНОЮ ВІДПОВІДАЛЬНІСТЮ "ПРИКЛАД"', code=CODE)
     ]
+
+
+def test_signer_in_other_company_is_a_link(database):
+    execute(
+        database,
+        "INSERT INTO companies (record, edrpou, name, state) "
+        "VALUES (3, '22222222', 'ТОВ \"ІНША\"', 'припинено')",
+    )
+    execute(
+        database,
+        "INSERT INTO company_persons (company_record, edrpou, role, name) "
+        "VALUES (3, '22222222', 'founder', 'Іваненко Іван')",
+    )
+    case, _ = collect(database)
+    [links] = values(case, FactKind.PERSON_COMPANIES)
+    assert (links.name, links.companies, links.terminated) == ("ІВАНЕНКО ІВАН", 1, 1)
+    assert case.state(Group.OWNERSHIP) == CheckState.CHECKED
+
+
+def test_failed_links_keep_edr_facts(database, monkeypatch, caplog):
+    async def timeout(*args, **kwargs):
+        raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout")
+
+    monkeypatch.setattr(collect_module, "person_links", timeout)
+    with caplog.at_level(logging.WARNING, logger="riskua.facts.collect"):
+        case, _ = collect(database)
+    assert [person.name for person in values(case, FactKind.SIGNER)] == ["ІВАНЕНКО ІВАН"]
+    assert not case.of(FactKind.PERSON_COMPANIES)
+    assert case.state(Group.IDENTITY) == CheckState.CHECKED
+    reasons = {item.reason for item in case.coverage if item.group == Group.OWNERSHIP}
+    assert LINKS_FAILED in reasons
+    assert case.state(Group.OWNERSHIP) == CheckState.UNAVAILABLE
+    assert [r.getMessage() for r in caplog.records] == ["check_links_failed"]

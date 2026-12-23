@@ -134,6 +134,9 @@ class FactKind(StrEnum):
     BENEFICIARY_ABSENT = "beneficiary_absent"
     PREDECESSOR = "predecessor"
     ASSIGNEE = "assignee"
+    # Зв'язки (крок Д4): інші компанії людей за ПІБ, стан засновників-юросіб за кодом.
+    PERSON_COMPANIES = "person_companies"
+    FOUNDER_COMPANY = "founder_company"
     # Відкриті виконавчі провадження.
     ENFORCEMENT_TOTAL = "enforcement_total"
     ENFORCEMENT_BY_CATEGORY = "enforcement_by_category"
@@ -176,6 +179,8 @@ FACT_GROUPS: Mapping[FactKind, Group] = {
     FactKind.BENEFICIARY_ABSENT: Group.OWNERSHIP,
     FactKind.PREDECESSOR: Group.OWNERSHIP,
     FactKind.ASSIGNEE: Group.OWNERSHIP,
+    FactKind.PERSON_COMPANIES: Group.OWNERSHIP,
+    FactKind.FOUNDER_COMPANY: Group.OWNERSHIP,
     FactKind.ENFORCEMENT_TOTAL: Group.DEBTS,
     FactKind.ENFORCEMENT_BY_CATEGORY: Group.DEBTS,
     FactKind.ENFORCEMENT_BY_PUBLISHER: Group.DEBTS,
@@ -197,6 +202,8 @@ type FactValue = (
     | DebtGroup
     | AmcuDecision
     | BankruptcyCase
+    | PersonCompanies
+    | LinkedCompany
     | tuple[FactValue, ...]
     | Mapping[str, FactValue]
     | None
@@ -240,6 +247,33 @@ class AmcuDecision:
     authority: str | None
     appealed: bool  # є судова справа чи перегляд органом Комітету
     overturned: bool
+
+
+@dataclass(frozen=True, slots=True)
+class PersonCompanies:
+    """Інші компанії, де є людина з тим самим ПІБ: «можливий збіг» (правила, розділ 4.11).
+
+    Тезки роздувають лічильники: ПІБ без податкового номера не розрізняє людей. Компанію з
+    кількома записами ЄДР лічильники станів можуть рахувати двічі; companies — без повторів.
+    """
+
+    name: str
+    companies: int
+    active: int  # зареєстровано, зокрема зі свідоцтвом, що стало недійсним
+    terminating: int
+    terminated: int  # припинено, скасовано, архівний
+    bankrupt: int  # порушено справу про банкрутство, зокрема санація
+
+
+@dataclass(frozen=True, slots=True)
+class LinkedCompany:
+    """Засновник-юрособа: її запис ЄДР за кодом."""
+
+    code: str
+    name: str
+    state: CompanyState
+    terminated_on: date | None
+    bankruptcy_on: date | None
 
 
 @dataclass(frozen=True, slots=True)
