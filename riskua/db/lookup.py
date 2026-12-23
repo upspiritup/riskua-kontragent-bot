@@ -73,6 +73,26 @@ BRANCH_PARENT = """
              c.record DESC
     LIMIT 1
 """
+# Інші компанії людей за ПІБ (крок Д4): індекс company_persons_name_idx — за upper(name) з
+# тією самою умовою. Компанія, де людина є в кількох записах ЄДР, рахується в кожному їхньому
+# стані; рядок GROUPING SETS без стану (total) — скільки всього різних кодів.
+PERSON_LINKS = """
+    SELECT upper(p.name) AS name_key, c.state, count(DISTINCT c.edrpou) AS companies,
+           GROUPING(c.state) = 1 AS total
+    FROM company_persons AS p JOIN companies AS c ON c.record = p.company_record
+    WHERE upper(p.name) = ANY(%(keys)s) AND p.code IS NULL
+      AND p.role IN ('signer', 'founder', 'beneficiary') AND c.edrpou <> %(edrpou)s
+    GROUP BY GROUPING SETS ((upper(p.name), c.state), (upper(p.name)))
+    ORDER BY name_key, total DESC, c.state NULLS LAST
+"""
+# Засновники-юрособи за кодом: запис вибирається так само, як у COMPANY.
+LINKED_COMPANIES = """
+    SELECT DISTINCT ON (edrpou) edrpou, name, state, terminated_on, bankruptcy_on
+    FROM companies
+    WHERE edrpou = ANY(%(codes)s)
+    ORDER BY edrpou, state <> ALL(%(inactive)s) DESC NULLS LAST,
+             registered_on DESC NULLS LAST, record DESC
+"""
 # Лише вибраний запис, а не всі записи коду: в іншого RECORD — інші засновники.
 PERSONS = """
     SELECT role, name, code, position, country, share_percent, contribution, raw
@@ -170,6 +190,27 @@ class PersonRow:
     share_percent: Decimal | None
     contribution: Decimal | None
     raw: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class PersonLinkRow:
+    """Скільки інших компаній мають людину з таким ПІБ: у стані state або всього (total)."""
+
+    name_key: str  # ПІБ великими літерами
+    state: str | None  # STAN, як у реєстрі; None у рядку total
+    companies: int
+    total: bool
+
+
+@dataclass(frozen=True, slots=True)
+class LinkedCompanyRow:
+    """Запис ЄДР пов'язаної юрособи (засновника) за її кодом."""
+
+    edrpou: str
+    name: str
+    state: str | None
+    terminated_on: date | None
+    bankruptcy_on: date | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -283,4 +324,23 @@ async def bankruptcy_rows(conn: AsyncConnection, edrpou: str) -> tuple[Bankruptc
     """Оголошення ДСА коду, згруповані базою; порожньо — справ про банкрутство немає."""
     async with conn.cursor(row_factory=class_row(BankruptcyRow)) as cursor:
         await cursor.execute(BANKRUPTCY, {"edrpou": edrpou})
+        return tuple(await cursor.fetchall())
+
+
+async def person_links(
+    conn: AsyncConnection, keys: Sequence[str], edrpou: str
+) -> tuple[PersonLinkRow, ...]:
+    """Інші компанії людей за ПІБ (keys — великими літерами), крім самої edrpou."""
+    async with conn.cursor(row_factory=class_row(PersonLinkRow)) as cursor:
+        await cursor.execute(PERSON_LINKS, {"keys": list(keys), "edrpou": edrpou})
+        return tuple(await cursor.fetchall())
+
+
+async def linked_companies(
+    conn: AsyncConnection, codes: Sequence[str], inactive_states: Sequence[str]
+) -> tuple[LinkedCompanyRow, ...]:
+    """Записи ЄДР за кодами пов'язаних юросіб; кода немає в ЄДР — рядка немає."""
+    params = {"codes": list(codes), "inactive": list(inactive_states)}
+    async with conn.cursor(row_factory=class_row(LinkedCompanyRow)) as cursor:
+        await cursor.execute(LINKED_COMPANIES, params)
         return tuple(await cursor.fetchall())

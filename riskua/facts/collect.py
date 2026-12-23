@@ -22,6 +22,8 @@ from riskua.db.lookup import (
     DatabaseError,
     DebtCountRow,
     Freshness,
+    LinkedCompanyRow,
+    PersonLinkRow,
     PersonRow,
     Pool,
     amcu_rows,
@@ -31,18 +33,23 @@ from riskua.db.lookup import (
     debt_counts,
     find_branch_parent,
     find_company,
+    linked_companies,
+    person_links,
 )
 from riskua.domain.models import Case, CheckState, Coverage, Fact, Group, Source
 from riskua.facts.courts import COURT_CASES_COVERAGE, bankruptcy_facts
 from riskua.facts.debts import debt_facts
 from riskua.facts.freshness import coverage
 from riskua.facts.identity import INACTIVE_STATES, identity_facts
-from riskua.facts.ownership import ownership_facts
+from riskua.facts.ownership import link_facts, link_targets, ownership_facts
 from riskua.facts.sanctions import NSDC_COVERAGE, amcu_facts
 
 log = logging.getLogger(__name__)
 
 QUERY_FAILED = "query_failed"
+# Зв'язки не прочиталися (зокрема statement_timeout): решта ЄДР є, а група ownership — «не
+# вдалося», бо інших компаній людей ми не бачили.
+LINKS_FAILED = "links_query_failed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +62,9 @@ class EdrRows:
     company: CompanyRow | None
     persons: tuple[PersonRow, ...]
     parent: BranchParentRow | None = None
+    people: tuple[PersonLinkRow, ...] = ()  # інші компанії людей за ПІБ
+    founders: tuple[LinkedCompanyRow, ...] = ()  # засновники-юрособи за кодом
+    links_failed: bool = False
 
 
 async def read_edr(conn: AsyncConnection, edrpou: str) -> tuple[Freshness, EdrRows]:
@@ -63,7 +73,15 @@ async def read_edr(conn: AsyncConnection, edrpou: str) -> tuple[Freshness, EdrRo
     if company is None:
         parent = await find_branch_parent(conn, edrpou, INACTIVE_STATES)
         return freshness, EdrRows(None, (), parent)
-    return freshness, EdrRows(company, await company_persons(conn, company))
+    persons = await company_persons(conn, company)
+    keys, codes = link_targets(persons)
+    try:
+        people = await person_links(conn, keys, edrpou) if keys else ()
+        founders = await linked_companies(conn, codes, INACTIVE_STATES) if codes else ()
+    except DatabaseError:
+        log.warning("check_links_failed", extra={"edrpou": edrpou}, exc_info=True)
+        return freshness, EdrRows(company, persons, links_failed=True)
+    return freshness, EdrRows(company, persons, people=people, founders=founders)
 
 
 async def read_debts(
@@ -116,7 +134,16 @@ def part[R](
 
 def edr_facts(rows: EdrRows, as_of: date) -> tuple[Fact, ...]:
     identity = identity_facts(rows.company, as_of, rows.parent)
-    return identity + ownership_facts(rows.persons, as_of)
+    links = link_facts(rows.persons, rows.people, rows.founders, as_of)
+    return identity + ownership_facts(rows.persons, as_of) + links
+
+
+def links_coverage(edr: tuple[Freshness, EdrRows] | None) -> tuple[Coverage, ...]:
+    """Стан ownership за зв'язками: лише коли їх не вдалося прочитати."""
+    if edr is None or not edr[1].links_failed:
+        return ()
+    failed = CheckState.UNAVAILABLE
+    return (Coverage(Group.OWNERSHIP, Source.EDR, failed, reason=LINKS_FAILED),)
 
 
 async def collect_case(pool: Pool, edrpou: str, today: date) -> Case:
@@ -158,5 +185,6 @@ async def collect_case(pool: Pool, edrpou: str, today: date) -> Case:
         *(state for _, found in parts for state in found),
         NSDC_COVERAGE,
         COURT_CASES_COVERAGE,
+        *links_coverage(edr),
     )
     return Case(edrpou, today, facts, states)

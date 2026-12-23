@@ -21,6 +21,8 @@ from riskua.db.lookup import (
     debt_counts,
     find_branch_parent,
     find_company,
+    linked_companies,
+    person_links,
 )
 from riskua.db.migrate import apply_pending, discover
 from riskua.domain.models import (
@@ -397,3 +399,48 @@ def test_branch_code_leads_to_active_parent(database):
 
     assert parent("22222222") == BranchParentRow(CODE, "ЗАПИС 2")
     assert parent("99999999") is None
+
+
+def add_person_to(database_url: str, record: int, edrpou: str, role: str, name: str) -> None:
+    params = dict.fromkeys(("code", "position", "country", "share_percent", "raw"))
+    params.update(record=record, edrpou=edrpou, role=role, name=name)
+    with psycopg.connect(database_url, autocommit=True) as conn:
+        conn.execute(INSERT_PERSON, params)
+
+
+def test_person_links_ignore_case_and_own_company(database):
+    add_companies(database, (1, "зареєстровано", date(2010, 1, 1)))
+    add_companies(database, (2, "зареєстровано", None), edrpou="22222222")
+    add_companies(database, (3, "припинено", None), (4, "зареєстровано", None), edrpou="33333333")
+    add_companies(database, (5, "припинено", None), edrpou="44444444")
+    add_person_to(database, 1, CODE, "signer", "Іваненко Іван")
+    add_person_to(database, 2, "22222222", "founder", "ІВАНЕНКО ІВАН")
+    add_person_to(database, 3, "33333333", "beneficiary", "іваненко іван")
+    add_person_to(database, 4, "33333333", "signer", "Іваненко Іван")
+    add_person_to(database, 5, "44444444", "member", "Іваненко Іван")  # член органу — не шукаємо
+    rows = run(database, lambda conn: person_links(conn, ["ІВАНЕНКО ІВАН"], CODE))
+    assert [(row.state, row.companies, row.total) for row in rows] == [
+        (None, 2, True),
+        ("зареєстровано", 2, False),
+        ("припинено", 1, False),
+    ]
+    assert {row.name_key for row in rows} == {"ІВАНЕНКО ІВАН"}
+
+
+def test_person_links_use_name_index(database):
+    with psycopg.connect(database, autocommit=True) as conn:
+        conn.execute("SET enable_seqscan = off")
+        plan = conn.execute(
+            "EXPLAIN SELECT 1 FROM company_persons AS p WHERE upper(p.name) = ANY(%s) "
+            "AND p.code IS NULL AND p.role IN ('signer', 'founder', 'beneficiary')",
+            (["ІВАНЕНКО ІВАН"],),
+        ).fetchall()
+    assert "company_persons_name_idx" in " ".join(line for (line,) in plan)
+
+
+def test_linked_companies_choose_active_record(database):
+    add_companies(database, (1, "припинено", date(2001, 1, 1)), (2, "зареєстровано", None))
+    rows = run(database, lambda conn: linked_companies(conn, [CODE, "99999999"], INACTIVE_STATES))
+    assert [(row.edrpou, row.name, row.state) for row in rows] == [
+        (CODE, "ЗАПИС 2", "зареєстровано")
+    ]
