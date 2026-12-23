@@ -13,6 +13,7 @@ from riskua.db.lookup import (
     CompanyRow,
     Freshness,
     amcu_rows,
+    bankruptcy_rows,
     company_persons,
     configure,
     dataset_freshness,
@@ -337,4 +338,30 @@ def test_amcu_rows_newest_decision_first(database):
         ("52/1-р/к", date(2025, 3, 4)),
         ("52/1-р/к", date(2025, 3, 4)),
         ("7-р/к", date(2019, 7, 19)),
+    ]
+
+
+INSERT_NOTICE = """
+    INSERT INTO bankruptcy_notices
+        (edrpou, notice_date, firm_name, notice_number, notice_type, case_number, court_name)
+    VALUES (%s, %s, 'ТОВ "ПРИКЛАД"', %s, %s, %s, 'Господарський суд міста Києва')
+"""
+
+
+def test_bankruptcy_rows_are_grouped_by_case_and_type(database):
+    auction = "Оголошення про проведення аукціону з продажу майна"
+    opened = "Повідомлення про відкриття провадження у справі про банкрутство"
+    notices = [(CODE, date(2016, 9, day), str(day), auction, "910/1/15") for day in (1, 2, 3)]
+    notices += [
+        (CODE, date(2015, 3, 2), "10", opened, "910/1/15"),
+        (CODE, None, "11", opened, None),
+        ("11111111", date(2026, 1, 1), "12", opened, "910/2/26"),
+    ]
+    with psycopg.connect(database, autocommit=True) as conn:
+        conn.cursor().executemany(INSERT_NOTICE, notices)
+    rows = run(database, lambda conn: bankruptcy_rows(conn, CODE))
+    assert [(r.case_number, r.notice_type, r.count, r.first_on, r.last_on) for r in rows] == [
+        ("910/1/15", auction, 3, date(2016, 9, 1), date(2016, 9, 3)),
+        ("910/1/15", opened, 1, date(2015, 3, 2), date(2015, 3, 2)),
+        (None, opened, 1, None, None),
     ]

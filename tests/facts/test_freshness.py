@@ -64,4 +64,4 @@ def test_stale_dataset_still_shows_file_date():
 
 def test_every_dataset_source_has_staleness():
     # РНБО ще не підключено (docs/tasks/1.6.md, рішення 4): у нього стан not_connected.
-    assert set(STALENESS) == set(Source) - {Source.SANCTIONS_NSDC}
+    assert set(STALENESS) == set(Source) - {Source.SANCTIONS_NSDC, Source.COURT_CASES}

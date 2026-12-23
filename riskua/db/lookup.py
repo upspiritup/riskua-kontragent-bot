@@ -82,6 +82,17 @@ AMCU = """
     WHERE edrpou = %(edrpou)s
     ORDER BY decision_date DESC, decision_number
 """
+# Оголошень ДСА буває до 576 на код (переважно аукціони), тож групує база: справа, вид
+# оголошення, суд і назва — з кількістю і першою та останньою датами.
+BANKRUPTCY = """
+    SELECT case_number, notice_type, court_name, firm_name, count(*) AS count,
+           min(notice_date) AS first_on, max(notice_date) AS last_on
+    FROM bankruptcy_notices
+    WHERE edrpou = %(edrpou)s
+    GROUP BY case_number, notice_type, court_name, firm_name
+    ORDER BY case_number NULLS LAST, notice_type NULLS LAST, court_name NULLS LAST,
+             firm_name NULLS LAST
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +167,19 @@ class AmcuRow:
     review_result: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class BankruptcyRow:
+    """Скільки оголошень ДСА мають ту саму справу, вид, суд і назву боржника; їхні дати."""
+
+    case_number: str | None
+    notice_type: str | None
+    court_name: str | None
+    firm_name: str | None
+    count: int
+    first_on: date | None
+    last_on: date | None
+
+
 def check_pool(url: str) -> Pool:
     """Пул з'єднань перевірки, ще не відкритий: async with check_pool(url) as pool."""
     return AsyncConnectionPool(url, max_size=POOL_MAX_SIZE, configure=configure, open=False)
@@ -213,4 +237,11 @@ async def amcu_rows(conn: AsyncConnection, edrpou: str) -> tuple[AmcuRow, ...]:
     """Рядки АМКУ коду, від найновішого рішення; порожньо — рішень немає."""
     async with conn.cursor(row_factory=class_row(AmcuRow)) as cursor:
         await cursor.execute(AMCU, {"edrpou": edrpou})
+        return tuple(await cursor.fetchall())
+
+
+async def bankruptcy_rows(conn: AsyncConnection, edrpou: str) -> tuple[BankruptcyRow, ...]:
+    """Оголошення ДСА коду, згруповані базою; порожньо — справ про банкрутство немає."""
+    async with conn.cursor(row_factory=class_row(BankruptcyRow)) as cursor:
+        await cursor.execute(BANKRUPTCY, {"edrpou": edrpou})
         return tuple(await cursor.fetchall())
