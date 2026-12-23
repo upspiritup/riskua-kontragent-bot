@@ -119,6 +119,13 @@ class FactKind(StrEnum):
     BANKRUPTCY_STATE = "bankruptcy_state"
     TAX_REGISTERED_ON = "tax_registered_on"
     TAX_DEREGISTERED_ON = "tax_deregistered_on"
+    SSC_REGISTERED_ON = "ssc_registered_on"  # облік у реєстрі платників єдиного внеску
+    SSC_DEREGISTERED_ON = "ssc_deregistered_on"
+    CREDITOR_CLAIMS_UNTIL = "creditor_claims_until"  # строк вимог кредиторів при припиненні
+    TERMINATION_CANCELLED_ON = "termination_cancelled_on"
+    MANAGING_BODY = "managing_body"  # орган управління держпідприємством
+    BRANCH_COUNT = "branch_count"
+    BRANCH_OF = "branch_of"  # код — відокремлений підрозділ цієї юрособи
     EDR_OTHER_RECORDS = "edr_other_records"
     # Особи вибраного запису ЄДР.
     SIGNER = "signer"
@@ -155,6 +162,13 @@ FACT_GROUPS: Mapping[FactKind, Group] = {
     FactKind.BANKRUPTCY_STATE: Group.IDENTITY,
     FactKind.TAX_REGISTERED_ON: Group.IDENTITY,
     FactKind.TAX_DEREGISTERED_ON: Group.IDENTITY,
+    FactKind.SSC_REGISTERED_ON: Group.IDENTITY,
+    FactKind.SSC_DEREGISTERED_ON: Group.IDENTITY,
+    FactKind.CREDITOR_CLAIMS_UNTIL: Group.IDENTITY,
+    FactKind.TERMINATION_CANCELLED_ON: Group.IDENTITY,
+    FactKind.MANAGING_BODY: Group.IDENTITY,
+    FactKind.BRANCH_COUNT: Group.IDENTITY,
+    FactKind.BRANCH_OF: Group.IDENTITY,
     FactKind.EDR_OTHER_RECORDS: Group.IDENTITY,
     FactKind.SIGNER: Group.OWNERSHIP,
     FactKind.FOUNDER: Group.OWNERSHIP,
@@ -191,7 +205,8 @@ type FactValue = (
 
 @dataclass(frozen=True, slots=True)
 class Person:
-    """Особа чи юрособа з ЄДР: підписант, засновник, бенефіціар, попередник, правонаступник.
+    """Особа чи юрособа з ЄДР: підписант, засновник, бенефіціар, попередник, правонаступник,
+    орган управління держпідприємством, головна юрособа підрозділу.
 
     Заповнено те, що реєстр має для цієї ролі і що розібралося; решта — None.
     """

@@ -11,6 +11,7 @@
 <REGISTRATION>05.03.2015; 05.03.2015; 1000000000000000001</REGISTRATION>
 <AUTHORIZED_CAPITAL>10 000 000,00</AUTHORIZED_CAPITAL>
 <STATUTE>діє на підставі установчих документів, затверджених засновниками (учасниками)</STATUTE>
+<TERMINATION_CANCEL_INFO>15.06.2017; 1000000000000000009; Скасування рішення про припинення юридичної особи</TERMINATION_CANCEL_INFO>
 <FOUNDERS>
 <FOUNDER>ВИГАДАНЕНКО ІВАН ІВАНОВИЧ; громадянство: Україна; розмір частки - 6000,00 грн.</FOUNDER>
 <FOUNDER>ТОВ "ПРИКЛАД-ХОЛДИНГ"; 87654321; резиденство: Україна; розмір частки - 10000000,00 грн.</FOUNDER>
@@ -31,6 +32,7 @@
 <BRANCH><CODE>23456789</CODE><NAME>ФІЛІЯ ТЕСТОВОГО ПРИКЛАДУ</NAME><SIGNER>ТЕСТОВИЙ ПЕТРО</SIGNER><CREATE_DATE>01.01.2016</CREATE_DATE>
 <EXCHANGE_DATA><EXCHANGE_ANSWER><TAX_PAYER_TYPE>Реєстр платників податків</TAX_PAYER_TYPE><START_DATE>02.01.2016</START_DATE><END_DATE>03.03.2023</END_DATE></EXCHANGE_ANSWER></EXCHANGE_DATA>
 </BRANCH>
+<BRANCH><CODE>2345678</CODE><NAME>ПРЕДСТАВНИЦТВО ТЕСТОВОГО ПРИКЛАДУ</NAME><CREATE_DATE>02.02.2017</CREATE_DATE></BRANCH>
 </BRANCHES>
 </SUBJECT>
 <SUBJECT>
@@ -67,6 +69,7 @@
 <MEMBER>СИДОРЕНКО ТЕСТ; голова правління</MEMBER>
 </MEMBERS>
 <TERMINATED_INFO>12.01.2020; 1234; Визнання юридичної особи банкрутом</TERMINATED_INFO>
+<EXECUTIVE_POWER><NAME>МІНІСТЕРСТВО ВИГАДАНИХ СПРАВ УКРАЇНИ</NAME><CODE>00011122</CODE></EXECUTIVE_POWER>
 <BANKRUPTCY_READJUSTMENT_INFO>
 <OP_DATE>01.06.2018</OP_DATE>
 <REASON>Відкриття провадження у справі про банкрутство</REASON>

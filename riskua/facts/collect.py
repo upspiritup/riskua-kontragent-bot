@@ -17,6 +17,7 @@ from riskua.db.lookup import (
     AmcuRow,
     AsyncConnection,
     BankruptcyRow,
+    BranchParentRow,
     CompanyRow,
     DatabaseError,
     DebtCountRow,
@@ -28,6 +29,7 @@ from riskua.db.lookup import (
     company_persons,
     dataset_freshness,
     debt_counts,
+    find_branch_parent,
     find_company,
 )
 from riskua.domain.models import Case, CheckState, Coverage, Fact, Group, Source
@@ -45,17 +47,23 @@ QUERY_FAILED = "query_failed"
 
 @dataclass(frozen=True, slots=True)
 class EdrRows:
-    """Що прочитано з ЄДР: вибраний запис і його особи."""
+    """Що прочитано з ЄДР: вибраний запис і його особи.
+
+    Запису немає — головна юрособа, якщо код належить її відокремленому підрозділу.
+    """
 
     company: CompanyRow | None
     persons: tuple[PersonRow, ...]
+    parent: BranchParentRow | None = None
 
 
 async def read_edr(conn: AsyncConnection, edrpou: str) -> tuple[Freshness, EdrRows]:
     freshness = await dataset_freshness(conn, Source.EDR)
     company = await find_company(conn, edrpou, INACTIVE_STATES)
-    persons = await company_persons(conn, company) if company else ()
-    return freshness, EdrRows(company, persons)
+    if company is None:
+        parent = await find_branch_parent(conn, edrpou, INACTIVE_STATES)
+        return freshness, EdrRows(None, (), parent)
+    return freshness, EdrRows(company, await company_persons(conn, company))
 
 
 async def read_debts(
@@ -107,7 +115,8 @@ def part[R](
 
 
 def edr_facts(rows: EdrRows, as_of: date) -> tuple[Fact, ...]:
-    return identity_facts(rows.company, as_of) + ownership_facts(rows.persons, as_of)
+    identity = identity_facts(rows.company, as_of, rows.parent)
+    return identity + ownership_facts(rows.persons, as_of)
 
 
 async def collect_case(pool: Pool, edrpou: str, today: date) -> Case:

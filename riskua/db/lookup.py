@@ -52,11 +52,25 @@ COMPANY = """
     SELECT record, edrpou, name, short_name, legal_form, state, registered_on,
            authorized_capital, terminated_on, termination_started_on, termination_reason,
            bankruptcy_on, bankruptcy_state, tax_registered_on, tax_deregistered_on,
+           creditor_claims_until, termination_cancelled_on, managing_body_code,
+           managing_body_name, ssc_registered_on, ssc_deregistered_on,
+           (SELECT count(*) FROM company_branches AS b
+            WHERE b.company_record = companies.record) AS branches,
            count(*) OVER () - 1 AS other_records
     FROM companies
     WHERE edrpou = %(edrpou)s
     ORDER BY state <> ALL(%(inactive)s) DESC NULLS LAST, registered_on DESC NULLS LAST,
              record DESC
+    LIMIT 1
+"""
+# Кода немає серед юросіб — можливо, це відокремлений підрозділ: головна юрособа вибирається
+# так само, як запис коду (COMPANY).
+BRANCH_PARENT = """
+    SELECT c.edrpou, c.name
+    FROM company_branches AS b JOIN companies AS c ON c.record = b.company_record
+    WHERE b.code = %(edrpou)s
+    ORDER BY c.state <> ALL(%(inactive)s) DESC NULLS LAST, c.registered_on DESC NULLS LAST,
+             c.record DESC
     LIMIT 1
 """
 # Лише вибраний запис, а не всі записи коду: в іншого RECORD — інші засновники.
@@ -126,7 +140,22 @@ class CompanyRow:
     bankruptcy_state: str | None
     tax_registered_on: date | None
     tax_deregistered_on: date | None
+    creditor_claims_until: date | None
+    termination_cancelled_on: date | None
+    managing_body_code: str | None  # як у реєстрі: буває й не код
+    managing_body_name: str | None
+    ssc_registered_on: date | None
+    ssc_deregistered_on: date | None
+    branches: int  # відокремлених підрозділів у записі
     other_records: int
+
+
+@dataclass(frozen=True, slots=True)
+class BranchParentRow:
+    """Головна юрособа відокремленого підрозділу."""
+
+    edrpou: str
+    name: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,6 +244,16 @@ async def find_company(
     params = {"edrpou": edrpou, "inactive": list(inactive_states)}
     async with conn.cursor(row_factory=class_row(CompanyRow)) as cursor:
         await cursor.execute(COMPANY, params)
+        return await cursor.fetchone()
+
+
+async def find_branch_parent(
+    conn: AsyncConnection, code: str, inactive_states: Sequence[str]
+) -> BranchParentRow | None:
+    """Головна юрособа, якщо код — відокремлений підрозділ; None — ні."""
+    params = {"edrpou": code, "inactive": list(inactive_states)}
+    async with conn.cursor(row_factory=class_row(BranchParentRow)) as cursor:
+        await cursor.execute(BRANCH_PARENT, params)
         return await cursor.fetchone()
 
 

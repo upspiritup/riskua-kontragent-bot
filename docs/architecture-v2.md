@@ -130,7 +130,7 @@ Docker Compose, cron на сервері. Без Redis, Celery та ORM.
 
 | Таблиця | Вміст | Хто пише |
 | --- | --- | --- |
-| `companies`, `company_persons` | юрособи з ЄДР, керівники, засновники, бенефіціари | ingest |
+| `companies`, `company_persons`, `company_branches` | юрособи з ЄДР, керівники, засновники, бенефіціари, відокремлені підрозділи | ingest |
 | `debtor_records` | записи реєстру боржників, лише юрособи | ingest |
 | `sanctions` | підсанкційні юрособи | ingest |
 | `amcu_records` | рішення АМКУ про змову на торгах щодо юросіб, з «Зведених відомостей» | ingest |

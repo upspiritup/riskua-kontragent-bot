@@ -10,6 +10,7 @@ import psycopg
 import pytest
 
 from riskua.db.lookup import (
+    BranchParentRow,
     CompanyRow,
     Freshness,
     amcu_rows,
@@ -18,6 +19,7 @@ from riskua.db.lookup import (
     configure,
     dataset_freshness,
     debt_counts,
+    find_branch_parent,
     find_company,
 )
 from riskua.db.migrate import apply_pending, discover
@@ -365,3 +367,33 @@ def test_bankruptcy_rows_are_grouped_by_case_and_type(database):
         ("910/1/15", opened, 1, date(2015, 3, 2), date(2015, 3, 2)),
         (None, opened, 1, None, None),
     ]
+
+
+INSERT_BRANCH = """
+    INSERT INTO company_branches (company_record, edrpou, code, name) VALUES (%s, %s, %s, %s)
+"""
+
+
+def add_branch(database_url: str, record: int, edrpou: str, code: str) -> None:
+    with psycopg.connect(database_url, autocommit=True) as conn:
+        conn.execute(INSERT_BRANCH, (record, edrpou, code, f"ФІЛІЯ {code}"))
+
+
+def test_branches_of_chosen_record_are_counted(database):
+    add_companies(database, (1, "зареєстровано", date(2010, 1, 1)), (2, "припинено", None))
+    add_branch(database, 1, CODE, "22222222")
+    add_branch(database, 1, CODE, "33333333")
+    add_branch(database, 2, CODE, "44444444")
+    assert chosen(database).branches == 2
+
+
+def test_branch_code_leads_to_active_parent(database):
+    add_companies(database, (1, "припинено", date(2001, 1, 1)), (2, "зареєстровано", None))
+    add_branch(database, 1, CODE, "22222222")
+    add_branch(database, 2, CODE, "22222222")
+
+    def parent(code: str):
+        return run(database, lambda conn: find_branch_parent(conn, code, INACTIVE_STATES))
+
+    assert parent("22222222") == BranchParentRow(CODE, "ЗАПИС 2")
+    assert parent("99999999") is None

@@ -90,6 +90,7 @@ def test_edr_is_loaded_then_unchanged(site, database_url, tmp_path):
     assert ingest(tmp_path) == 0
     assert count(database_url, "companies") == 3
     assert count(database_url, "company_persons") == 9
+    assert count(database_url, "company_branches") == 2
     with psycopg.connect(database_url) as conn:
         edrpou, capital = conn.execute(
             "SELECT edrpou, authorized_capital FROM companies WHERE record = 1001"
