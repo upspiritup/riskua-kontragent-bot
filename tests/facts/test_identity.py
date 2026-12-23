@@ -9,8 +9,8 @@ from decimal import Decimal
 
 import pytest
 
-from riskua.db.lookup import CompanyRow
-from riskua.domain.models import CompanyState, Fact, FactKind, Source
+from riskua.db.lookup import BranchParentRow, CompanyRow
+from riskua.domain.models import CompanyState, Fact, FactKind, Person, Source
 from riskua.facts.identity import INACTIVE_STATES, STATE_CODES, company_state, identity_facts
 
 AS_OF = date(2026, 11, 10)
@@ -30,6 +30,13 @@ EMPTY = CompanyRow(
     bankruptcy_state=None,
     tax_registered_on=None,
     tax_deregistered_on=None,
+    creditor_claims_until=None,
+    termination_cancelled_on=None,
+    managing_body_code=None,
+    managing_body_name=None,
+    ssc_registered_on=None,
+    ssc_deregistered_on=None,
+    branches=0,
     other_records=0,
 )
 
@@ -103,6 +110,13 @@ def test_full_record_gives_every_identity_fact():
         bankruptcy_state="порушено справу про банкрутство",
         tax_registered_on=date(2015, 3, 3),
         tax_deregistered_on=date(2026, 6, 2),
+        creditor_claims_until=date(2026, 3, 15),
+        termination_cancelled_on=date(2025, 1, 10),
+        managing_body_code="00011122",
+        managing_body_name="МІНІСТЕРСТВО ВИГАДАНИХ СПРАВ УКРАЇНИ",
+        ssc_registered_on=date(2015, 3, 4),
+        ssc_deregistered_on=date(2026, 6, 3),
+        branches=12,
         other_records=2,
     )
     assert values(identity_facts(company, AS_OF)) == {
@@ -119,6 +133,12 @@ def test_full_record_gives_every_identity_fact():
         FactKind.BANKRUPTCY_STATE: "порушено справу про банкрутство",
         FactKind.TAX_REGISTERED_ON: date(2015, 3, 3),
         FactKind.TAX_DEREGISTERED_ON: date(2026, 6, 2),
+        FactKind.SSC_REGISTERED_ON: date(2015, 3, 4),
+        FactKind.SSC_DEREGISTERED_ON: date(2026, 6, 3),
+        FactKind.CREDITOR_CLAIMS_UNTIL: date(2026, 3, 15),
+        FactKind.TERMINATION_CANCELLED_ON: date(2025, 1, 10),
+        FactKind.MANAGING_BODY: Person("МІНІСТЕРСТВО ВИГАДАНИХ СПРАВ УКРАЇНИ", code="00011122"),
+        FactKind.BRANCH_COUNT: 12,
         FactKind.EDR_OTHER_RECORDS: 2,
     }
 
@@ -137,3 +157,17 @@ def test_empty_name_gives_no_fact():
 def test_zero_capital_is_a_fact():
     company = dataclasses.replace(EMPTY, authorized_capital=Decimal("0.00"))
     assert values(identity_facts(company, AS_OF))[FactKind.AUTHORIZED_CAPITAL] == Decimal(0)
+
+
+def test_branch_code_points_to_parent_company():
+    parent = BranchParentRow(edrpou="01234567", name='ТОВ "ГОЛОВНА"')
+    assert identity_facts(None, AS_OF, parent) == (
+        Fact(FactKind.COMPANY_NOT_FOUND, True, Source.EDR, AS_OF),
+        Fact(FactKind.BRANCH_OF, Person('ТОВ "ГОЛОВНА"', code="01234567"), Source.EDR, AS_OF),
+    )
+
+
+def test_managing_body_without_name_keeps_code():
+    company = dataclasses.replace(EMPTY, managing_body_code="00011122")
+    facts = values(identity_facts(company, AS_OF))
+    assert facts[FactKind.MANAGING_BODY] == Person("00011122", code="00011122")

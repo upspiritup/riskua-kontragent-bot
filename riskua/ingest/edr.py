@@ -1,4 +1,4 @@
-"""ЄДР, юридичні особи: UO.xml в UO.zip -> companies і company_persons.
+"""ЄДР, юридичні особи: UO.xml в UO.zip -> companies, company_persons і company_branches.
 
 Опис файла — docs/sources/edr.md. XML на 3 ГБ у windows-1251 розбирається через expat просто
 з архіву, без розпакування на диск: у пам'яті лише порція файла і поточний запис SUBJECT.
@@ -26,8 +26,9 @@ RECORD_TAG = "SUBJECT"
 # Глибина запису: DATA/SUBJECT. Шляхи полів рахуються від SUBJECT.
 RECORD_DEPTH = 2
 CHUNK_BYTES = 1024 * 1024
-# TAX_PAYER_TYPE «Реєстр платників податків»; другий реєстр — платників єдиного внеску.
+# TAX_PAYER_TYPE: «Реєстр платників податків» і «Реєстр платників єдиного внеску».
 TAX_REGISTER = "платників податків"
+SSC_REGISTER = "єдиного внеску"
 BENEFICIARY_ABSENT = "причина відсутності"
 
 DATE_PATTERN = re.compile(r"(\d{2})\.(\d{2})\.(\d{4})")
@@ -48,7 +49,9 @@ COMPANIES = Table.of(
     "companies",
     "record edrpou name short_name legal_form state registered_on authorized_capital"
     " terminated_on terminated_info termination_started_on termination_reason"
-    " bankruptcy_on bankruptcy_state tax_registered_on tax_deregistered_on",
+    " bankruptcy_on bankruptcy_state tax_registered_on tax_deregistered_on"
+    " creditor_claims_until termination_cancelled_on managing_body_code managing_body_name"
+    " ssc_registered_on ssc_deregistered_on",
 )
 PERSONS = Table.of(
     "company_persons",
@@ -61,6 +64,7 @@ TEXT_ROLES = (
     ("SIGNERS/SIGNER", "signer"),
     ("MEMBERS/MEMBER", "member"),
 )
+BRANCHES = Table.of("company_branches", "company_record edrpou code name created_on")
 # Група з полями NAME і CODE -> роль.
 LINK_ROLES = (("PREDECESSORS/PREDECESSOR", "predecessor"), ("ASSIGNEES/ASSIGNEE", "assignee"))
 
@@ -171,12 +175,12 @@ def parse_person(role: str, raw: str) -> Person:
     )
 
 
-def latest_tax_registration(subject: Subject) -> dict[str, str]:
-    """Найновіший запис обліку в реєстрі платників податків або порожній."""
+def latest_registration(subject: Subject, register: str) -> dict[str, str]:
+    """Найновіший запис обліку юрособи (не філії) в реєстрі ДПС або порожній."""
     answers = [
         answer
         for answer in subject.groups.get("EXCHANGE_DATA/EXCHANGE_ANSWER", ())
-        if TAX_REGISTER in answer.get("TAX_PAYER_TYPE", "").lower()
+        if register in answer.get("TAX_PAYER_TYPE", "").lower()
     ]
     return max(answers, key=lambda a: parse_date(a.get("START_DATE")) or date.min, default={})
 
@@ -186,7 +190,9 @@ def company_row(subject: Subject, record: int, edrpou: str) -> tuple[object, ...
     terminated = subject.first("TERMINATED_INFO")
     termination = subject.group("TERMINATION_STARTED_INFO")
     bankruptcy = subject.group("BANKRUPTCY_READJUSTMENT_INFO")
-    tax = latest_tax_registration(subject)
+    managing = subject.group("EXECUTIVE_POWER")
+    tax = latest_registration(subject, TAX_REGISTER)
+    ssc = latest_registration(subject, SSC_REGISTER)
     return (
         record,
         edrpou,
@@ -204,11 +210,17 @@ def company_row(subject: Subject, record: int, edrpou: str) -> tuple[object, ...
         bankruptcy.get("SBJ_STATE") or None,
         parse_date(tax.get("START_DATE")),
         parse_date(tax.get("END_DATE")),
+        parse_date(termination.get("CREDITOR_REQ_END_DATE")),
+        parse_date(subject.first("TERMINATION_CANCEL_INFO")),
+        managing.get("CODE") or None,
+        managing.get("NAME") or None,
+        parse_date(ssc.get("START_DATE")),
+        parse_date(ssc.get("END_DATE")),
     )
 
 
 def subject_rows(subject: Subject) -> Iterator[Row]:
-    """Рядки обох таблиць з одного запису; запис без коду чи RECORD пропускається."""
+    """Рядки всіх таблиць з одного запису; запис без коду чи RECORD пропускається."""
     edrpou = normalize_edrpou(subject.first("EDRPOU"))
     record = subject.first("RECORD") or ""
     if edrpou is None or not record.isdigit():
@@ -223,6 +235,10 @@ def subject_rows(subject: Subject) -> Iterator[Row]:
             code = normalize_edrpou(link.get("CODE"))
             values = (link.get("NAME") or None, code, None, None, None, None, None)
             yield PERSONS.name, (*key, role, *values)
+    for branch in subject.groups.get("BRANCHES/BRANCH", ()):
+        code = normalize_edrpou(branch.get("CODE"))
+        created = parse_date(branch.get("CREATE_DATE"))
+        yield BRANCHES.name, (*key, code, branch.get("NAME") or None, created)
 
 
 def parse_xml(stream: IO[bytes]) -> Iterator[Row]:
@@ -263,6 +279,6 @@ EDR = Dataset(
     key="edr",
     package_id="03cc1239-3988-4451-aa0d-aadb77448714",
     resource_name="UO.zip",
-    tables=(COMPANIES, PERSONS),
+    tables=(COMPANIES, PERSONS, BRANCHES),
     parse=parse_archive,
 )

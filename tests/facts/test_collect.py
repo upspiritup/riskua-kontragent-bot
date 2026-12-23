@@ -24,6 +24,7 @@ from riskua.domain.models import (
     DebtGroup,
     FactKind,
     Group,
+    Person,
     PublisherKind,
     Source,
 )
@@ -229,3 +230,16 @@ def test_courts_group_has_bankruptcy_checked_and_court_cases_not_connected(datab
         Source.BANKRUPTCY: CheckState.CHECKED,
         Source.COURT_CASES: CheckState.NOT_CONNECTED,
     }
+
+
+def test_branch_code_gets_parent_company(database):
+    execute(
+        database,
+        "INSERT INTO company_branches (company_record, edrpou, code, name) "
+        "VALUES (1, '00032129', '22222222', 'ФІЛІЯ')",
+    )
+    case, _ = collect(database, "22222222")
+    assert values(case, FactKind.COMPANY_NOT_FOUND) == [True]
+    assert values(case, FactKind.BRANCH_OF) == [
+        Person('ТОВАРИСТВО З ОБМЕЖЕНОЮ ВІДПОВІДАЛЬНІСТЮ "ПРИКЛАД"', code=CODE)
+    ]

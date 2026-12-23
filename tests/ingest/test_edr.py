@@ -12,6 +12,7 @@ import pytest
 
 from riskua.ingest import edr
 from riskua.ingest.edr import (
+    BRANCHES,
     COMPANIES,
     PERSONS,
     parse_amount,
@@ -25,7 +26,8 @@ SAMPLE = Path(__file__).parents[1] / "fixtures" / "edr" / "UO_sample.xml"
 
 
 def rows_of(table: str, rows: list) -> list[dict]:
-    columns = {COMPANIES.name: COMPANIES, PERSONS.name: PERSONS}[table].columns
+    tables = {COMPANIES.name: COMPANIES, PERSONS.name: PERSONS, BRANCHES.name: BRANCHES}
+    columns = tables[table].columns
     return [dict(zip(columns, values, strict=True)) for name, values in rows if name == table]
 
 
@@ -223,3 +225,30 @@ def test_archive_without_single_xml_is_rejected(tmp_path):
 def test_broken_xml_raises():
     with pytest.raises(edr.expat.ExpatError):
         list(parse_xml(io.BytesIO(b"<DATA><SUBJECT><RECORD>1</DATA>")))
+
+
+def test_branches_of_company(rows):
+    assert [tuple(branch.values()) for branch in rows_of(BRANCHES.name, rows)] == [
+        (1001, "01234567", "23456789", "ФІЛІЯ ТЕСТОВОГО ПРИКЛАДУ", date(2016, 1, 1)),
+        (1001, "01234567", "02345678", "ПРЕДСТАВНИЦТВО ТЕСТОВОГО ПРИКЛАДУ", date(2017, 2, 2)),
+    ]
+
+
+def test_social_contribution_registration_is_separate_from_tax(companies):
+    company = companies[1001]
+    assert (company["ssc_registered_on"], company["ssc_deregistered_on"]) == (
+        date(2015, 3, 7),
+        date(2020, 1, 1),
+    )
+    assert companies[1002]["ssc_registered_on"] is None
+
+
+def test_termination_details_and_managing_body(companies):
+    assert companies[1001]["termination_cancelled_on"] == date(2017, 6, 15)
+    assert companies[1002]["creditor_claims_until"] == date(2024, 7, 20)
+    managing = companies[1003]
+    assert (managing["managing_body_code"], managing["managing_body_name"]) == (
+        "00011122",
+        "МІНІСТЕРСТВО ВИГАДАНИХ СПРАВ УКРАЇНИ",
+    )
+    assert companies[1001]["managing_body_name"] is None
