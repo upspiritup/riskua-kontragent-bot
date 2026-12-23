@@ -1,6 +1,7 @@
 """Тести riskua/facts/collect.py з базою: справа за кодом, стан груп, збій однієї таблиці.
 
-Дані вигадані: набори завантажено, компанія має запис у ЄДР, провадження й рішення АМКУ.
+Дані вигадані: набори завантажено, компанія має запис у ЄДР, провадження, рішення АМКУ і
+справу про банкрутство.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import pytest
 from riskua.db.lookup import check_pool
 from riskua.db.migrate import apply_pending, discover
 from riskua.domain.models import (
+    BankruptcyStage,
     CheckState,
     CompanyState,
     DebtCategory,
@@ -38,6 +40,7 @@ RUNS = [
     ("edr", "2026-12-20 03:00Z", "2026-12-20 03:13Z", "2026-11-10 09:00Z"),
     ("debtors", "2026-12-20 04:00Z", "2026-12-20 04:03Z", "2026-11-13 08:00Z"),
     ("amcu", "2026-12-06 10:00Z", "2026-12-06 10:01Z", "2026-12-04 00:00Z"),
+    ("bankruptcy", "2026-12-20 05:00Z", "2026-12-20 05:01Z", "2026-12-19 18:00Z"),
 ]
 COMPANIES = [
     (1, CODE, 'ТОВАРИСТВО З ОБМЕЖЕНОЮ ВІДПОВІДАЛЬНІСТЮ "ПРИКЛАД"', "зареєстровано", "2015-03-02"),
@@ -47,7 +50,7 @@ COMPANIES = [
 
 @pytest.fixture
 def database(database_url) -> str:
-    """База з трьома завантаженими наборами і однією компанією."""
+    """База з чотирма завантаженими наборами і однією компанією."""
     with psycopg.connect(database_url, autocommit=True) as conn:
         apply_pending(conn, discover())
         conn.cursor().executemany(
@@ -72,6 +75,19 @@ def database(database_url) -> str:
             "(%s, 'ТОВ \"ПРИКЛАД\"', '52/1-р/к', '2025-03-04', 'АМКУ', '910/1/25', "
             "'Про відмову у задоволенні позову', '2026-12-04')",
             (CODE,),
+        )
+        conn.cursor().executemany(
+            "INSERT INTO bankruptcy_notices (edrpou, notice_date, firm_name, notice_type, "
+            "case_number, court_name) VALUES (%s, %s, 'ТОВ \"ПРИКЛАД\"', %s, '910/1/26', "
+            "'Господарський суд міста Києва')",
+            [
+                (
+                    CODE,
+                    "2026-02-03",
+                    "Повідомлення про відкриття провадження у справі про банкрутство",
+                ),
+                (CODE, "2026-06-10", "Повідомлення про введення процедури санації"),
+            ],
         )
     return database_url
 
@@ -124,17 +140,26 @@ def test_full_case(database):
     assert (decision.number, decision.appealed, decision.overturned) == ("52/1-р/к", True, False)
     assert not case.of(FactKind.DEBTOR_NAME_MISMATCH)
     assert not case.of(FactKind.AMCU_NAME_MISMATCH)
+    [bankruptcy] = values(case, FactKind.BANKRUPTCY_CASE)
+    assert (bankruptcy.number, bankruptcy.stage, bankruptcy.stage_on, bankruptcy.notices) == (
+        "910/1/26",
+        BankruptcyStage.SANATION,
+        date(2026, 6, 10),
+        2,
+    )
+    assert not case.of(FactKind.BANKRUPTCY_NAME_MISMATCH)
     # «Станом на» — дата файла набору, з якого факт.
     assert case.first(FactKind.NAME).as_of == date(2026, 11, 10)
     assert case.first(FactKind.ENFORCEMENT_TOTAL).as_of == date(2026, 11, 13)
     assert case.first(FactKind.AMCU_DECISION).as_of == date(2026, 12, 4)
+    assert case.first(FactKind.BANKRUPTCY_CASE).as_of == date(2026, 12, 19)
     states = {group: case.state(group) for group in Group}
     assert states == {
         Group.IDENTITY: CheckState.CHECKED,
         Group.OWNERSHIP: CheckState.CHECKED,
         Group.DEBTS: CheckState.CHECKED,
         Group.SANCTIONS: CheckState.NOT_CONNECTED,  # РНБО ще не підключено
-        Group.COURTS: CheckState.NOT_CONNECTED,
+        Group.COURTS: CheckState.NOT_CONNECTED,  # судових справ ще немає, банкрутство є
         Group.ACTIVITY: CheckState.NOT_CONNECTED,
         Group.WEBSITE: CheckState.NOT_CONNECTED,
     }
@@ -195,3 +220,12 @@ def test_collect_case_is_fast(database, record_property):
     # Цифра — у звіті `pytest --junitxml=… -o junit_family=legacy`: так її видно для PR.
     record_property("collect_case_ms", round(seconds * 1000, 1))
     assert seconds < MAX_SECONDS
+
+
+def test_courts_group_has_bankruptcy_checked_and_court_cases_not_connected(database):
+    case, _ = collect(database)
+    courts = {item.source: item.state for item in case.coverage if item.group == Group.COURTS}
+    assert courts == {
+        Source.BANKRUPTCY: CheckState.CHECKED,
+        Source.COURT_CASES: CheckState.NOT_CONNECTED,
+    }

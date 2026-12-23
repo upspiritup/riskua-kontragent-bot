@@ -31,7 +31,9 @@ class Source(StrEnum):
     EDR = "edr"
     DEBTORS = "debtors"
     AMCU = "amcu"
+    BANKRUPTCY = "bankruptcy"  # оголошення ДСА у справах про банкрутство
     SANCTIONS_NSDC = "sanctions_nsdc"
+    COURT_CASES = "court_cases"  # судові справи ДСА, ще не підключено (docs/dossier.md, Д10)
 
 
 class CheckState(StrEnum):
@@ -90,6 +92,15 @@ class DebtCategory(StrEnum):
     OTHER = "other"
 
 
+class BankruptcyStage(StrEnum):
+    """Стадія справи про банкрутство за видом оголошення ДСА; відповідність — facts/courts.py."""
+
+    PREVENTIVE = "preventive"  # превентивна реструктуризація, ще не справа про банкрутство
+    OPENED = "opened"  # відкрито провадження: розпорядження майном
+    SANATION = "sanation"  # санація, зокрема план санації до відкриття справи
+    LIQUIDATION = "liquidation"  # визнано банкрутом, ліквідаційна процедура
+
+
 class FactKind(StrEnum):
     """Вид факту. Кожен належить одній групі — FACT_GROUPS."""
 
@@ -124,6 +135,9 @@ class FactKind(StrEnum):
     # Рішення АМКУ про змову на торгах.
     AMCU_DECISION = "amcu_decision"
     AMCU_NAME_MISMATCH = "amcu_name_mismatch"
+    # Справи про банкрутство з оголошень ДСА.
+    BANKRUPTCY_CASE = "bankruptcy_case"
+    BANKRUPTCY_NAME_MISMATCH = "bankruptcy_name_mismatch"
 
 
 FACT_GROUPS: Mapping[FactKind, Group] = {
@@ -154,6 +168,8 @@ FACT_GROUPS: Mapping[FactKind, Group] = {
     FactKind.DEBTOR_NAME_MISMATCH: Group.DEBTS,
     FactKind.AMCU_DECISION: Group.SANCTIONS,
     FactKind.AMCU_NAME_MISMATCH: Group.SANCTIONS,
+    FactKind.BANKRUPTCY_CASE: Group.COURTS,
+    FactKind.BANKRUPTCY_NAME_MISMATCH: Group.COURTS,
 }
 
 # Значення факту. Складені факти — невеликі класи нижче, а не словники: поля видно в коді.
@@ -166,6 +182,7 @@ type FactValue = (
     | Person
     | DebtGroup
     | AmcuDecision
+    | BankruptcyCase
     | tuple[FactValue, ...]
     | Mapping[str, FactValue]
     | None
@@ -208,6 +225,25 @@ class AmcuDecision:
     authority: str | None
     appealed: bool  # є судова справа чи перегляд органом Комітету
     overturned: bool
+
+
+@dataclass(frozen=True, slots=True)
+class BankruptcyCase:
+    """Справа про банкрутство: усі оголошення ДСА з одним номером справи.
+
+    stage — стадія з найновішого оголошення, що її називає; None — були лише аукціони чи збори
+    кредиторів. Оголошень про закриття справи в наборі немає (docs/sources/bankruptcy.md): справа
+    може бути вже закрита, тож звіт показує last_notice_on.
+    """
+
+    number: str | None
+    court: str | None
+    stage: BankruptcyStage | None
+    stage_on: date | None  # дата оголошення, з якого стадія
+    first_notice_on: date | None
+    last_notice_on: date | None
+    notices: int  # усі оголошення справи
+    auctions: int  # з них — про аукціони з продажу майна
 
 
 @dataclass(frozen=True, slots=True)

@@ -19,6 +19,8 @@ EDR_MAX_DAYS = 14
 DEBTORS_MAX_DAYS = 2
 # Знімок АМКУ власник кладе раз на місяць; «два місяці» — рішення 0.3 (docs/decisions.md).
 AMCU_MAX_DAYS = 62
+# Оголошення ДСА про банкрутство — щодня, як боржники: дві доби.
+BANKRUPTCY_MAX_DAYS = 2
 
 NEVER_LOADED = "dataset_never_loaded"
 
@@ -36,6 +38,7 @@ STALENESS = {
     Source.EDR: Staleness(EDR_MAX_DAYS),
     Source.DEBTORS: Staleness(DEBTORS_MAX_DAYS),
     Source.AMCU: Staleness(AMCU_MAX_DAYS, by_file_date=True),
+    Source.BANKRUPTCY: Staleness(BANKRUPTCY_MAX_DAYS),
 }
 
 

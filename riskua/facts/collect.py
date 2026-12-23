@@ -1,6 +1,6 @@
 """Справа за ЄДРПОУ: факти всіх груп і стан перевірки кожної.
 
-Три джерела читаються паралельно, кожне своїм з'єднанням із пулу. Помилка запиту до одного
+Джерела читаються паралельно, кожне своїм з'єднанням із пулу. Помилка запиту до одного
 (зокрема statement_timeout 2 с чи порожній пул) робить його групи «перевірити не вдалося», а
 решта справи збирається (архітектура, незмінне правило 6). «Сьогодні» приходить параметром.
 """
@@ -16,6 +16,7 @@ from datetime import date
 from riskua.db.lookup import (
     AmcuRow,
     AsyncConnection,
+    BankruptcyRow,
     CompanyRow,
     DatabaseError,
     DebtCountRow,
@@ -23,12 +24,14 @@ from riskua.db.lookup import (
     PersonRow,
     Pool,
     amcu_rows,
+    bankruptcy_rows,
     company_persons,
     dataset_freshness,
     debt_counts,
     find_company,
 )
 from riskua.domain.models import Case, CheckState, Coverage, Fact, Group, Source
+from riskua.facts.courts import COURT_CASES_COVERAGE, bankruptcy_facts
 from riskua.facts.debts import debt_facts
 from riskua.facts.freshness import coverage
 from riskua.facts.identity import INACTIVE_STATES, identity_facts
@@ -63,6 +66,12 @@ async def read_debts(
 
 async def read_amcu(conn: AsyncConnection, edrpou: str) -> tuple[Freshness, tuple[AmcuRow, ...]]:
     return await dataset_freshness(conn, Source.AMCU), await amcu_rows(conn, edrpou)
+
+
+async def read_bankruptcy(
+    conn: AsyncConnection, edrpou: str
+) -> tuple[Freshness, tuple[BankruptcyRow, ...]]:
+    return await dataset_freshness(conn, Source.BANKRUPTCY), await bankruptcy_rows(conn, edrpou)
 
 
 async def guarded[T](
@@ -103,12 +112,13 @@ def edr_facts(rows: EdrRows, as_of: date) -> tuple[Fact, ...]:
 
 async def collect_case(pool: Pool, edrpou: str, today: date) -> Case:
     """Усі факти й стан груп для коду ЄДРПОУ (8 цифр)."""
-    edr, debts, amcu = await asyncio.gather(
+    edr, debts, amcu, bankruptcy = await asyncio.gather(
         guarded(pool, read_edr, edrpou),
         guarded(pool, read_debts, edrpou),
         guarded(pool, read_amcu, edrpou),
+        guarded(pool, read_bankruptcy, edrpou),
     )
-    # Назви з боржників і АМКУ порівнюються з ЄДР; кода в ЄДР немає — не порівнюються.
+    # Назви з боржників, АМКУ і ДСА порівнюються з ЄДР; кода в ЄДР немає — не порівнюються.
     edr_name = edr[1].company.name if edr and edr[1].company else None
     parts = (
         part(edr, Source.EDR, (Group.IDENTITY, Group.OWNERSHIP), today, edr_facts),
@@ -126,7 +136,18 @@ async def collect_case(pool: Pool, edrpou: str, today: date) -> Case:
             today,
             lambda rows, as_of: amcu_facts(rows, edr_name, as_of),
         ),
+        part(
+            bankruptcy,
+            Source.BANKRUPTCY,
+            (Group.COURTS,),
+            today,
+            lambda rows, as_of: bankruptcy_facts(rows, edr_name, as_of),
+        ),
     )
     facts = tuple(fact for found, _ in parts for fact in found)
-    states = (*(state for _, found in parts for state in found), NSDC_COVERAGE)
+    states = (
+        *(state for _, found in parts for state in found),
+        NSDC_COVERAGE,
+        COURT_CASES_COVERAGE,
+    )
     return Case(edrpou, today, facts, states)
