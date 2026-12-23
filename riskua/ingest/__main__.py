@@ -1,6 +1,6 @@
 """Завантаження набору в базу; запускає cron на сервері.
 
-    python -m riskua.ingest run edr|debtors|amcu [--workdir ПАПКА]
+    python -m riskua.ingest run edr|debtors|amcu|bankruptcy [--workdir ПАПКА]
 
 Файли АМКУ кладе власник у папку RISKUA_INBOX_DIR/amcu (сервер не може завантажити їх сам).
 Код виходу: 0 — завантажено або файл не змінився; 1 — збій; 2 — рядків замало, таблиці
@@ -21,12 +21,13 @@ from riskua.config import Settings, load_settings
 from riskua.db.datasets import RunResult
 from riskua.http.client import HttpClient
 from riskua.ingest.amcu import AMCU
+from riskua.ingest.bankruptcy import BANKRUPTCY
 from riskua.ingest.base import Context, Dataset, run
 from riskua.ingest.debtors import DEBTORS
 from riskua.ingest.edr import EDR
 from riskua.logs import setup_logging
 
-DATASETS = {dataset.key: dataset for dataset in (EDR, DEBTORS, AMCU)}
+DATASETS = {dataset.key: dataset for dataset in (EDR, DEBTORS, AMCU, BANKRUPTCY)}
 EXIT_CODES = {"loaded": 0, "unchanged": 0, "rejected": 2}
 # Стала назва: під python -m модуль називається __main__, а в журналі потрібна справжня.
 log = logging.getLogger("riskua.ingest")

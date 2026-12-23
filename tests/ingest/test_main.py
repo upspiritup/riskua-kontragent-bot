@@ -23,6 +23,7 @@ FIXTURES = Path(__file__).parents[1] / "fixtures"
 SAMPLE = FIXTURES / "edr" / "UO_sample.xml"
 DEBTORS_SAMPLE = FIXTURES / "debtors" / "erb_sample.csv"
 AMCU_SAMPLES = sorted((FIXTURES / "amcu").glob("*.xlsx"))
+BANKRUPTCY_SAMPLE = FIXTURES / "bankruptcy" / "bankruptcy_sample.csv"
 ZIP_URL = "https://data.gov.ua/files/UO.zip"
 
 
@@ -128,6 +129,33 @@ def test_debtors_are_loaded_without_people(site, database_url, tmp_path):
 
 
 @pytest.mark.db
+def test_bankruptcy_notices_are_loaded_then_unchanged(site, database_url, tmp_path):
+    name = "vidomosti-pro-spravi-pro-bankrutstvo.csv"
+    site.publish(BANKRUPTCY_SAMPLE.read_bytes(), "dsa-1", name=name)
+    assert ingest(tmp_path, "bankruptcy") == 0
+    assert count(database_url, "bankruptcy_notices") == 8
+    with psycopg.connect(database_url) as conn:
+        rows = conn.execute(
+            "SELECT notice_date, notice_type FROM bankruptcy_notices WHERE edrpou = '07654321'"
+        ).fetchall()
+        people = conn.execute(
+            "SELECT count(*) FROM bankruptcy_notices WHERE firm_name LIKE %s", ("%ІВАН%",)
+        ).fetchall()[0][0]
+    assert [(str(day), kind) for day, kind in rows] == [
+        ("2026-11-05", "Повідомлення про введення процедури санації")
+    ]
+    assert people == 0
+    # Той самий файл — нічого не змінилося.
+    assert ingest(tmp_path, "bankruptcy") == 0
+    with psycopg.connect(database_url) as conn:
+        runs = conn.execute(
+            "SELECT status, row_count FROM dataset_runs WHERE dataset = 'bankruptcy'"
+            " ORDER BY started_at"
+        ).fetchall()
+    assert runs == [("loaded", 8), ("unchanged", None)]
+
+
+@pytest.mark.db
 def test_failure_exits_with_one(site, tmp_path):
     site.publish(None, "hash-1")
     assert ingest(tmp_path) == 1
@@ -190,3 +218,4 @@ def test_unknown_dataset_is_rejected(capsys):
     assert "edr" in error
     assert "debtors" in error
     assert "amcu" in error
+    assert "bankruptcy" in error
