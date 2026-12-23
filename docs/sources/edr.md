@@ -96,12 +96,12 @@
 
 | Таблиця | Поля файла |
 | --- | --- |
-| `companies` | `RECORD`, `EDRPOU`, `NAME`, `SHORT_NAME`, `OPF`, `STAN`, дата з `REGISTRATION`, `AUTHORIZED_CAPITAL`, `TERMINATED_INFO`, `TERMINATION_STARTED_INFO/OP_DATE`, `REASON`, `BANKRUPTCY_READJUSTMENT_INFO/OP_DATE`, `SBJ_STATE`, найновіший облік у реєстрі платників податків з `EXCHANGE_DATA` |
+| `companies` | `RECORD`, `EDRPOU`, `NAME`, `SHORT_NAME`, `OPF`, `STAN`, дата з `REGISTRATION`, `AUTHORIZED_CAPITAL`, `TERMINATED_INFO`, `TERMINATION_STARTED_INFO/OP_DATE`, `REASON`, `BANKRUPTCY_READJUSTMENT_INFO/OP_DATE`, `SBJ_STATE`, найновіший облік у реєстрі платників податків і в реєстрі платників єдиного внеску з `EXCHANGE_DATA`; з кроку Д2 — `TERMINATION_STARTED_INFO/CREDITOR_REQ_END_DATE`, дата з `TERMINATION_CANCEL_INFO`, `EXECUTIVE_POWER/CODE` і `NAME` |
 | `company_persons` | `FOUNDER`, `BENEFICIARY`, `SIGNER`, `MEMBER` (сирий текст і розібране), `PREDECESSOR` і `ASSIGNEE` (`NAME`, `CODE`) |
+| `company_branches` | `BRANCHES/BRANCH`: `CODE`, `NAME`, `CREATE_DATE` (крок Д2) |
 
-Не завантажуються: `STATUTE`, `SUPERIOR_MANAGEMENT`, `EXECUTIVE_POWER`, `BRANCHES`,
-`TERMINATION_CANCEL_INFO` і облік у реєстрі платників єдиного внеску — для сигналів етапу 1
-вони не потрібні. Додати поле — нова міграція і рядок у `ingest/edr.py`.
+Не завантажуються: `STATUTE`, `SUPERIOR_MANAGEMENT`, керівник і облік у ДПС самих філій,
+голова ліквідаційної комісії. Додати поле — нова міграція і рядок у `ingest/edr.py`.
 
 Що перевірити після першого повного завантаження на сервері: скільки записів пропущено
 (`edr_parsed` у журналі), чи унікальні `RECORD` і `EDRPOU`, скільки кодів із 9–10 цифр,
@@ -170,3 +170,24 @@
   лише «Білорусь» (3 446): ні латиниці, ні «РФ», ні «Беларусь». Шість записів мають кілька
   країн через кому: «Сербія, Російська Федерація» — 4, «Ізраїль, Білорусь», «Білорусь, Україна».
 - В усіх завантаженнях `loaded` у `dataset_runs` є дата файла (`source_modified_at`).
+
+## Поля кроку Д2 (23.12.2026)
+
+Розвідка на перших 318 МБ XML файла від 22.12.2026 (197 396 записів, ≈ 10 % ЄДР):
+
+| Поле | Записів | Формат |
+| --- | ---: | --- |
+| `BRANCHES/BRANCH` | 39 959 підрозділів у 3 635 юросіб | `CODE` — 8 цифр (302 без коду), `NAME`, `SIGNER`, `CREATE_DATE` `дд.мм.рррр`, свій `EXCHANGE_DATA` |
+| `EXECUTIVE_POWER` | 2 585 | `NAME`; `CODE` — 8 цифр, зрідка одна цифра чи «-» |
+| `TERMINATION_STARTED_INFO/CREDITOR_REQ_END_DATE` | 773 з 30 404 припинень | `дд.мм.рррр` |
+| `TERMINATION_CANCEL_INFO` | 87 | `дд.мм.рррр; номер; текст` |
+| облік у реєстрі платників єдиного внеску | 97 836 записів обліку | як облік у ДПС: `START_DATE`, `END_DATE` |
+
+Розбір цього шматка новим кодом — 23 с; рядків: `companies` — 197 278, `company_persons` —
+807 862, `company_branches` — 39 960. Код органу управління зберігається як у реєстрі; код
+підрозділу доповнюється нулями до 8 цифр, як код юрособи.
+
+Що дають факти (`facts/identity.py`, група «Хто це»): строк вимог кредиторів, дата скасування
+припинення, орган управління держпідприємством, облік у реєстрі платників єдиного внеску і
+зняття з нього, кількість підрозділів. Код, якого немає серед юросіб, але який є кодом
+підрозділу, дає `company_not_found` і `branch_of` — головну юрособу.
