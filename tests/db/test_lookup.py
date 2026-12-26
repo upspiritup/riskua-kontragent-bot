@@ -438,6 +438,23 @@ def test_person_links_use_name_index(database):
     assert "company_persons_name_idx" in " ".join(line for (line,) in plan)
 
 
+def test_planner_knows_how_rare_names_are(database):
+    """Без company_persons_name_stats оцінка — 200 рядків: по 0,5 % людей на кожен ПІБ."""
+    names = [f"ОСОБА {number}" for number in range(2000)]
+    with psycopg.connect(database, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO company_persons (company_record, edrpou, role, name) "
+            "SELECT 1, %s, 'signer', unnest(%s::text[])",
+            (CODE, names),
+        )
+        conn.execute("ANALYZE company_persons")
+        plan = conn.execute(
+            "EXPLAIN (FORMAT JSON) SELECT 1 FROM company_persons WHERE upper(name) = ANY(%s)",
+            (names[:20],),
+        ).fetchone()
+    assert plan[0][0]["Plan"]["Plan Rows"] <= 40
+
+
 def test_linked_companies_choose_active_record(database):
     add_companies(database, (1, "припинено", date(2001, 1, 1)), (2, "зареєстровано", None))
     rows = run(database, lambda conn: linked_companies(conn, [CODE, "99999999"], INACTIVE_STATES))

@@ -195,6 +195,7 @@
 ## Зв'язки (крок Д4)
 
 `db/lookup.py`: `person_links` — інші компанії людей за `upper(name)` (індекс
-`company_persons_name_idx`, міграція 0007), `linked_companies` — записи засновників-юросіб за
-кодом. Факти `person_companies` і `founder_company` — у групі «Хто за цим стоїть»
-(`facts/ownership.py`). Рішення й обмеження — `docs/decisions.md`, 23.12.2026, крок Д4.
+`company_persons_name_idx`, міграція 0007, і статистика до нього, міграція 0008),
+`linked_companies` — записи засновників-юросіб за кодом. Факти `person_companies` і
+`founder_company` — у групі «Хто за цим стоїть» (`facts/ownership.py`). Рішення й обмеження —
+`docs/decisions.md`, 23.12.2026 і 26.12.2026, крок Д4.
