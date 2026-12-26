@@ -149,6 +149,9 @@ activemq-data/
 
 # Environments
 .env
+# Копії .env (docs/schedule.md): у них пароль бази й токен бота, а репозиторій публічний.
+.env.*
+!.env.example
 .envrc
 .venv
 env/
@@ -227,3 +230,6 @@ data/checks/
 # Справжні файли наборів (АМКУ тощо) у git не потрапляють; вигадані зразки — у tests/fixtures/.
 *.xlsx
 !tests/fixtures/**/*.xlsx
+
+# Звіти розвідки наборів: scripts/probe_dataset.py > probe-report.md.
+/probe-*.md
