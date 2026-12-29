@@ -180,6 +180,25 @@ def test_parse_person_founder(raw, expected):
     assert parse_person("founder", raw) == expected
 
 
+@pytest.mark.parametrize(
+    "raw",
+    [
+        # Усі форми запису керівника (docs/research/data-overview.md, «Як записано керівників»).
+        "ПРИКЛАД П. П. - керівник",
+        "ПРИКЛАД П. П.; 31.10.2014 - керівник",
+        "ПРИКЛАД П. П.; - керівник",
+        "ПРИКЛАД П. П.; (з обмеженнями - згідно зі статутом) - керівник",
+        "ПРИКЛАД П. П.; 31.10.2014; (з обмеженнями) - керівник",
+    ],
+)
+def test_parse_person_signer_name_has_no_date_or_restriction(raw):
+    assert parse_person("signer", raw)[:3] == ("ПРИКЛАД П. П.", None, "керівник")
+
+
+def test_parse_person_signer_without_role_keeps_name_only():
+    assert parse_person("signer", "ПРИКЛАД П. П.; 31.10.2014")[:3] == ("ПРИКЛАД П. П.", None, None)
+
+
 def test_parse_person_signer_and_member():
     assert parse_person("signer", "ТЕСТ-ТЕСТЕНКО А. - керівник")[:3] == (
         "ТЕСТ-ТЕСТЕНКО А.",

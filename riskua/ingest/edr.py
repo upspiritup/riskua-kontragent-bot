@@ -151,11 +151,13 @@ def parse_person(role: str, raw: str) -> Person:
     а повний текст однаково лежить у raw.
     """
     if role == "signer":
-        # «ПІБ - роль»: дефіс трапляється і в прізвищах, тож ділимо за останнім.
+        # «ПІБ; дата; (обмеження) - роль»: дефіс трапляється і в прізвищах, тож роль — після
+        # останнього « - »; ім'я — до першої «;», дата й обмеження лишаються лише в raw.
         signer, separator, title = raw.rpartition(" - ")
         if not separator:
             signer, title = raw, ""
-        return (signer.strip() or None, None, title.strip() or None, None, None, None)
+        signer = signer.split(";")[0].strip()
+        return (signer or None, None, title.strip() or None, None, None, None)
     parts = [part.strip() for part in raw.split(";")]
     name: str | None = parts[0]
     if role == "beneficiary" and parts[0].lower().startswith(BENEFICIARY_ABSENT):
