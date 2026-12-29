@@ -4,6 +4,7 @@
 інакше завантаження на диск, розбір потоком, COPY у проміжні таблиці, перевірка кількості
 рядків і підміна робочих таблиць в одній транзакції. Кожен запуск лишає рядок у dataset_runs.
 Набір, якого сервер не може завантажити сам (АМКУ), бере файли з папки власника (Inbox).
+Набір, що накопичується (фінзвітність), робочих таблиць не підміняє, а лише доповнює.
 """
 
 from __future__ import annotations
@@ -80,8 +81,10 @@ class Inbox:
 class Dataset:
     """Набір: звідки береться файл, у які таблиці йде і як розбирається.
 
-    Файл на data.gov.ua задають package_id і resource_name, файли від власника — inbox.
-    Перша таблиця — головна: за кількістю її рядків перевіряється поріг MIN_ROW_SHARE.
+    Файл на data.gov.ua задають package_id і resource_name (або pick, якщо назва ресурсу
+    змінюється з кожним оновленням), файли від власника — inbox. Перша таблиця — головна: за
+    кількістю її рядків перевіряється поріг MIN_ROW_SHARE. accumulate — набір, що
+    накопичується: рядки лише додаються, тож порогу немає (docs/decisions.md, 29.12.2026).
     """
 
     key: str
@@ -90,6 +93,8 @@ class Dataset:
     package_id: str = ""
     resource_name: str = ""
     inbox: Inbox | None = None
+    pick: Callable[[Mapping[str, Any]], Resource] | None = None
+    accumulate: bool = False
 
     def __post_init__(self) -> None:
         if bool(self.package_id) == (self.inbox is not None):
@@ -107,12 +112,17 @@ class Resource:
 
 @dataclass(frozen=True, slots=True)
 class Context:
-    """Куди писати, чим завантажувати і де папка з файлами від власника."""
+    """Куди писати, чим завантажувати і де папка з файлами від власника.
+
+    source_file — файл набору на диску замість data.gov.ua: збережена копія, якої в джерелі
+    вже немає.
+    """
 
     database_url: str
     workdir: Path
     http: HttpClient
     inbox: Path | None = None
+    source_file: Path | None = None
 
 
 def normalize_edrpou(value: str | None) -> str | None:
@@ -147,9 +157,17 @@ def parse_ckan_time(value: object) -> datetime | None:
 
 def pick_resource(package: Mapping[str, Any], name: str) -> Resource:
     """Найновіший ресурс із такою назвою: після оновлення набору старі ресурси лишаються."""
+    wanted = resource_stem(name)
+    resources = package.get("resources") or []
+    named = [raw for raw in resources if resource_stem(str(raw.get("name") or "")) == wanted]
+    return newest_resource(named, name)
+
+
+def newest_resource(candidates: Iterable[Mapping[str, Any]], name: str) -> Resource:
+    """Найновіший за датою зміни з ресурсів-кандидатів; name — для помилки, якщо їх немає."""
     found = []
-    for raw in package.get("resources") or []:
-        if resource_stem(str(raw.get("name") or "")) == resource_stem(name) and raw.get("url"):
+    for raw in candidates:
+        if raw.get("url"):
             modified = parse_ckan_time(raw.get("last_modified") or raw.get("created"))
             # Хеш у метаданих є не завжди; тоді той самий файл — та сама адреса і дата.
             fingerprint = raw.get("file_hash_sum") or f"{raw['url']}|{modified}"
@@ -166,6 +184,8 @@ async def find_resource(http: HttpClient, dataset: Dataset) -> Resource:
     package = response.json().get("result") if response.found else None
     if not isinstance(package, dict):
         raise IngestError(f"package_not_found: {dataset.package_id}")
+    if dataset.pick is not None:
+        return dataset.pick(package)
     return pick_resource(package, dataset.resource_name)
 
 
@@ -196,6 +216,20 @@ def describe_inbox(folder: Path, inbox: Inbox) -> Resource:
     newest = max(inbox.as_of(path) for path in files)
     # Дата без часу — північ UTC: тоді source_modified_at::date у базі дає той самий день.
     return Resource(str(folder), datetime.combine(newest, time(), UTC), fingerprint)
+
+
+def describe_file(path: Path) -> Resource:
+    """Файл набору на диску -> відбиток і дата зміни файла.
+
+    Відбиток — MD5, як file_hash_sum у метаданих data.gov.ua: тоді копія і файл у джерелі —
+    той самий файл, і наступний запуск за розкладом не завантажує його вдруге.
+    """
+    if not path.is_file():
+        raise IngestError(f"file_missing: {path}")
+    with path.open("rb") as file:
+        fingerprint = hashlib.file_digest(file, "md5").hexdigest()
+    modified = datetime.fromtimestamp(path.stat().st_mtime, UTC)
+    return Resource(str(path), modified, fingerprint)
 
 
 def require_free_space(folder: Path, minimum: int = MIN_FREE_BYTES) -> None:
@@ -229,7 +263,9 @@ async def run(dataset: Dataset, context: Context) -> RunResult:
 
 
 async def _locate(dataset: Dataset, context: Context) -> tuple[Resource, Path | None]:
-    """Крок 1: який файл зараз у джерелі; для набору від власника — ще й папка з файлами."""
+    """Крок 1: який файл зараз у джерелі; для файлів на диску — ще й шлях до них."""
+    if context.source_file is not None:
+        return describe_file(context.source_file), context.source_file
     if dataset.inbox is None:
         return await find_resource(context.http, dataset), None
     if context.inbox is None:
@@ -240,7 +276,7 @@ async def _locate(dataset: Dataset, context: Context) -> tuple[Resource, Path | 
 
 async def _download(dataset: Dataset, context: Context, resource: Resource) -> Path:
     """Крок 2 для data.gov.ua: файл на диск."""
-    path = context.workdir / f"{dataset.key}-{dataset.resource_name}"
+    path = context.workdir / f"{dataset.key}-{dataset.resource_name or 'source'}"
     log.info("ingest_download", extra={"dataset": dataset.key, "url": resource.url})
     await context.http.download(resource.url, path)
     return path
@@ -248,30 +284,32 @@ async def _download(dataset: Dataset, context: Context, resource: Resource) -> P
 
 async def _load(conn: Connection, dataset: Dataset, context: Context) -> RunResult:
     """Кроки алгоритму; повертає результат для журналу."""
-    resource, folder = await _locate(dataset, context)
+    resource, local = await _locate(dataset, context)
     source = RunResult("running", None, resource.url, resource.modified, resource.fingerprint)
     previous = last_loaded(conn, dataset.key)
     if previous is not None and previous.source_hash == resource.fingerprint:
         return replace(source, status="unchanged")
     context.workdir.mkdir(parents=True, exist_ok=True)
     require_free_space(context.workdir)
-    # Папку власника розбираємо на місці: завантажувати нічого.
-    path = folder if folder is not None else await _download(dataset, context, resource)
+    # Файли на диску розбираємо на місці: завантажувати нічого.
+    path = local if local is not None else await _download(dataset, context, resource)
     create_staging(conn, dataset.tables)
     try:
         # Розбір — хвилини роботи процесора: в окремому потоці, щоб не тримати цикл подій.
         counts = await asyncio.to_thread(_copy, context.database_url, dataset, path)
         rows = counts[dataset.tables[0].name]
-        minimum = max(1, int(previous.row_count * MIN_ROW_SHARE)) if previous else 1
+        minimum = 1
+        if previous is not None and not dataset.accumulate:
+            minimum = max(1, int(previous.row_count * MIN_ROW_SHARE))
         if rows < minimum:
             # Код виходу 2: сповіщення адміну шле обгортка розкладу (deploy/ingest-cron.sh).
             log.error("ingest_rejected", extra={"dataset": dataset.key, "rows": rows})
             return replace(source, status="rejected", row_count=rows)
-        replace_tables(conn, dataset.tables)
+        replace_tables(conn, dataset.tables, accumulate=dataset.accumulate)
     finally:
         drop_staging(conn, dataset.tables)
-    if folder is None:
-        # Файли власника не видаляємо: вони його, а контейнер бачить папку лише для читання.
+    if local is None:
+        # Файли власника і збережені копії не видаляємо: вони його, контейнер їх лише читає.
         path.unlink(missing_ok=True)
     return replace(source, status="loaded", row_count=rows)
 

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<DECLAR xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="S0110014.xsd">
+  <DECLARHEAD>
+    <TIN>4567</TIN>
+    <C_DOC>S01</C_DOC>
+    <C_DOC_SUB>100</C_DOC_SUB>
+    <C_DOC_VER>14</C_DOC_VER>
+    <C_DOC_TYPE>0</C_DOC_TYPE>
+    <C_DOC_CNT>1</C_DOC_CNT>
+    <PERIOD_MONTH>12</PERIOD_MONTH>
+    <PERIOD_TYPE>5</PERIOD_TYPE>
+    <PERIOD_YEAR>2025</PERIOD_YEAR>
+    <D_FILL>10032026</D_FILL>
+  </DECLARHEAD>
+  <DECLARBODY>
+    <FIRM_EDRPOU>00004567</FIRM_EDRPOU>
+    <FIRM_NAME>ПРИВАТНЕ ПІДПРИЄМСТВО "ВИГАДАНИЙ МАЛИЙ БІЗНЕС"</FIRM_NAME>
+    <FIRM_KVED>99,99</FIRM_KVED>
+    <FIRM_KVEDNM>Вигаданий вид діяльності</FIRM_KVEDNM>
+    <FIRM_OPFCD>120</FIRM_OPFCD>
+    <FIRM_ADR>Україна, 61001, Харківська обл., місто Харків, вул. Вигадана, буд. 2</FIRM_ADR>
+    <KATOTTG>UA63120270010096107</KATOTTG>
+    <S_CH>2</S_CH>
+    <FIRM_RUK>П. ВИГАДАНИЙ</FIRM_RUK>
+    <A1300_3>2462.4</A1300_3>
+    <A1300_4>2100</A1300_4>
+    <A1495_3>310,5</A1495_3>
+    <A1495_4>300.1</A1495_4>
+    <B2000_3>4119.0</B2000_3>
+    <B2000_4 xsi:nil="true"/>
+    <B2350_3>-12.5</B2350_3>
+    <B2350_4>3.4</B2350_4>
+  </DECLARBODY>
+</DECLAR>

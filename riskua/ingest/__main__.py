@@ -1,6 +1,7 @@
 """Завантаження набору в базу; запускає cron на сервері.
 
-    python -m riskua.ingest run edr|debtors|amcu|bankruptcy [--workdir ПАПКА]
+    python -m riskua.ingest run edr|debtors|amcu|bankruptcy|finstat [--workdir ПАПКА]
+    python -m riskua.ingest run finstat --file АРХІВ   # збережена копія замість data.gov.ua
 
 Файли АМКУ кладе власник у папку RISKUA_INBOX_DIR/amcu (сервер не може завантажити їх сам).
 Код виходу: 0 — завантажено або файл не змінився; 1 — збій; 2 — рядків замало, таблиці
@@ -25,19 +26,23 @@ from riskua.ingest.bankruptcy import BANKRUPTCY
 from riskua.ingest.base import Context, Dataset, run
 from riskua.ingest.debtors import DEBTORS
 from riskua.ingest.edr import EDR
+from riskua.ingest.finstat import FINSTAT
 from riskua.logs import setup_logging
 
-DATASETS = {dataset.key: dataset for dataset in (EDR, DEBTORS, AMCU, BANKRUPTCY)}
+DATASETS = {dataset.key: dataset for dataset in (EDR, DEBTORS, AMCU, BANKRUPTCY, FINSTAT)}
 EXIT_CODES = {"loaded": 0, "unchanged": 0, "rejected": 2}
 # Стала назва: під python -m модуль називається __main__, а в журналі потрібна справжня.
 log = logging.getLogger("riskua.ingest")
 
 
-async def _run(dataset: Dataset, settings: Settings, workdir: Path) -> RunResult:
+async def _run(
+    dataset: Dataset, settings: Settings, workdir: Path, source_file: Path | None
+) -> RunResult:
     # Папка власника потрібна лише наборам, яких сервер не завантажує сам.
-    inbox = settings.require_inbox_dir() if dataset.inbox is not None else None
+    needs_inbox = dataset.inbox is not None and source_file is None
+    inbox = settings.require_inbox_dir() if needs_inbox else None
     async with HttpClient(settings.contact) as http:
-        context = Context(settings.require_database_url(), workdir, http, inbox)
+        context = Context(settings.require_database_url(), workdir, http, inbox, source_file)
         return await run(dataset, context)
 
 
@@ -52,12 +57,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=Path(tempfile.gettempdir()) / "riskua-ingest",
         help="куди завантажувати файл (типово — тимчасова папка системи)",
     )
+    run_parser.add_argument(
+        "--file",
+        type=Path,
+        help="файл набору на диску замість data.gov.ua: копія, якої в джерелі вже немає",
+    )
     args = parser.parse_args(argv)
     settings = load_settings()
     setup_logging(settings.log_level)
     dataset = DATASETS[args.dataset]
     try:
-        result = asyncio.run(_run(dataset, settings, args.workdir))
+        result = asyncio.run(_run(dataset, settings, args.workdir, args.file))
     except Exception:
         log.exception("ingest_failed", extra={"dataset": dataset.key})
         return 1

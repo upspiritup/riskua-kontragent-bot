@@ -3,7 +3,7 @@
 Набір пишеться через COPY у проміжні таблиці <таблиця>_load. Вони UNLOGGED: після збою їх
 не треба відновлювати, а запис швидший. Робочі таблиці підміняються в одній транзакції
 через DELETE та INSERT, а не перейменуванням: перевірки під час підміни читають старі дані
-й не чекають на блокування таблиці.
+й не чекають на блокування таблиці. Таблиці набору, що накопичується, лише доповнюються.
 """
 
 from __future__ import annotations
@@ -143,16 +143,22 @@ def copy_into_staging(url: str, tables: Sequence[Table]) -> Iterator[StagingWrit
         yield StagingWriter(copies)
 
 
-def replace_tables(conn: Connection, tables: Sequence[Table]) -> None:
-    """В одній транзакції замінює вміст робочих таблиць проміжними, потім оновлює статистику."""
+def replace_tables(conn: Connection, tables: Sequence[Table], *, accumulate: bool = False) -> None:
+    """В одній транзакції замінює вміст робочих таблиць проміжними, потім оновлює статистику.
+
+    accumulate — таблиці набору, що накопичується: старі рядки лишаються, а рядок, який уже є
+    за унікальним індексом таблиці, вдруге не додається.
+    """
+    keep = sql.SQL(" ON CONFLICT DO NOTHING" if accumulate else "")
     with conn.transaction():
         for table in tables:
             columns = sql.SQL(", ").join(map(sql.Identifier, table.columns))
             target = sql.Identifier(table.name)
-            conn.execute(sql.SQL("DELETE FROM {}").format(target))
+            if not accumulate:
+                conn.execute(sql.SQL("DELETE FROM {}").format(target))
             conn.execute(
-                sql.SQL("INSERT INTO {} ({}) SELECT {} FROM {}").format(
-                    target, columns, columns, sql.Identifier(table.staging)
+                sql.SQL("INSERT INTO {} ({}) SELECT {} FROM {}{}").format(
+                    target, columns, columns, sql.Identifier(table.staging), keep
                 )
             )
         drop_staging(conn, tables)

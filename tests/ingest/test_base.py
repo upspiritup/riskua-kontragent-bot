@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -25,7 +26,9 @@ from riskua.ingest.base import (
     Dataset,
     Inbox,
     IngestError,
+    Resource,
     Row,
+    describe_file,
     describe_inbox,
     find_resource,
     inbox_files,
@@ -63,8 +66,21 @@ def parse_inbox(folder: Path) -> Iterator[Row]:
         yield from parse_items(path)
 
 
+def parse_codes(path: Path) -> Iterator[Row]:
+    """Лише items: таблиця з первинним ключем, тож повтор коду вдруге не додається."""
+    return ((table, values) for table, values in parse_items(path) if table == ITEMS.name)
+
+
 SAMPLE = Dataset(
     "sample", (ITEMS, TAGS), parse_items, package_id="package-1", resource_name="items.txt"
+)
+GROWING = Dataset(
+    "growing",
+    (ITEMS,),
+    parse_codes,
+    package_id="package-1",
+    resource_name="items.txt",
+    accumulate=True,
 )
 INBOX = Inbox(".txt", lambda path: date.fromisoformat(path.stem))
 OWNER_SAMPLE = Dataset("owner_sample", (ITEMS, TAGS), parse_inbox, inbox=INBOX)
@@ -126,6 +142,16 @@ def load(
     async def go():
         async with HttpClient(CONTACT, transport=httpx.MockTransport(site)) as http:
             return await run(dataset, Context(database_url, workdir, http, inbox))
+
+    return asyncio.run(go())
+
+
+def load_copy(site: Site, database_url: str, workdir: Path, copy: Path):
+    """Завантаження збереженої копії файла замість data.gov.ua."""
+
+    async def go():
+        async with HttpClient(CONTACT, transport=httpx.MockTransport(site)) as http:
+            return await run(SAMPLE, Context(database_url, workdir, http, source_file=copy))
 
     return asyncio.run(go())
 
@@ -395,3 +421,65 @@ def test_owner_dataset_without_inbox_fails(site, database, tmp_path):
     with pytest.raises(IngestError, match="inbox_not_configured: owner_sample"):
         load(site, database, tmp_path, OWNER_SAMPLE)
     assert query(database, "SELECT status FROM dataset_runs") == [("failed",)]
+
+
+def test_dataset_pick_chooses_the_resource(site):
+    chosen = Resource(FILE_URL, None, "picked")
+    dataset = Dataset(
+        "picked", (ITEMS,), parse_items, package_id="package-1", pick=lambda _: chosen
+    )
+    site.publish(lines(1), "hash-1")
+
+    async def go():
+        async with HttpClient(CONTACT, transport=httpx.MockTransport(site)) as http:
+            return await find_resource(http, dataset)
+
+    assert asyncio.run(go()) == chosen
+
+
+@pytest.mark.db
+def test_accumulating_dataset_only_adds_new_rows(site, database, tmp_path):
+    site.publish(lines(10), "hash-1")
+    assert load(site, database, tmp_path, GROWING).status == "loaded"
+    # Файл поменшав, а сума c0 у ньому інша: нічого не видаляється й не переписується.
+    site.publish(b"c0;99;\nc20;20;\n", "hash-2")
+    result = load(site, database, tmp_path, GROWING)
+    assert (result.status, result.row_count) == ("loaded", 2)
+    assert query(database, "SELECT count(*) FROM items") == [(11,)]
+    assert query(database, "SELECT amount FROM items WHERE code = 'c0'") == [(0,)]
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.db
+def test_empty_file_of_accumulating_dataset_is_rejected(site, database, tmp_path):
+    site.publish(lines(3), "hash-1")
+    load(site, database, tmp_path, GROWING)
+    site.publish(b"", "hash-2")
+    assert load(site, database, tmp_path, GROWING).status == "rejected"
+    assert query(database, "SELECT count(*) FROM items") == [(3,)]
+
+
+def test_file_fingerprint_is_md5_like_ckan(tmp_path):
+    path = tmp_path / "items.txt"
+    path.write_bytes(lines(2))
+    resource = describe_file(path)
+    assert resource.url == str(path)
+    assert resource.fingerprint == hashlib.md5(lines(2), usedforsecurity=False).hexdigest()
+    with pytest.raises(IngestError, match="file_missing"):
+        describe_file(tmp_path / "nope.txt")
+
+
+@pytest.mark.db
+def test_source_file_is_loaded_in_place(site, database, tmp_path):
+    copy = tmp_path / "archive" / "items.txt"
+    copy.parent.mkdir()
+    copy.write_bytes(lines(3))
+    work = tmp_path / "work"
+    result = load_copy(site, database, work, copy)
+    assert (result.status, result.row_count, result.source_url) == ("loaded", 3, str(copy))
+    # Нічого не завантажували з мережі, а копія лишилася на місці.
+    assert site.paths == []
+    assert copy.read_bytes() == lines(3)
+    # Той самий файл у джерелі (file_hash_sum — його MD5) уже завантажено.
+    site.publish(lines(3), hashlib.md5(lines(3), usedforsecurity=False).hexdigest())
+    assert load(site, database, work).status == "unchanged"
