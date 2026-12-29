@@ -311,6 +311,13 @@ def test_download_streams_body_to_file(serve, tmp_path, monkeypatch):
     assert server.requests[0].extensions["timeout"]["read"] == 60.0
 
 
+def test_slow_source_gets_its_own_read_timeout(serve, tmp_path):
+    client, server = serve(httpx.Response(200, content=b"[]"))
+    asyncio.run(client.download(URL, tmp_path / "nazk.json", read_timeout=600.0))
+    assert server.requests[0].extensions["timeout"]["read"] == 600.0
+    assert server.requests[0].extensions["timeout"]["connect"] == 5.0
+
+
 def test_download_of_unchanged_file_writes_nothing(serve, tmp_path):
     client, server = serve(status(304))
     result = asyncio.run(

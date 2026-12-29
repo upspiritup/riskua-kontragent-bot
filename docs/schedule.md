@@ -1,7 +1,8 @@
 # Розклад завантажень наборів (завдання 1.10а)
 
 Щоночі cron користувача `riskua` по черзі запускає `deploy/ingest-cron.sh` для ЄДР, реєстру
-боржників, АМКУ, справ про банкрутство і фінзвітності. Обгортка:
+боржників, АМКУ, справ про банкрутство і фінзвітності, а щопонеділка — ще й для реєстру НАЗК.
+Обгортка:
 
 - не дає запустити той самий набір двічі одночасно (`flock`);
 - пише вивід `docker compose run --rm ingest <набір>` у `~/riskua-logs/ingest-<набір>.log`
@@ -102,6 +103,18 @@ crontab -l
 ```
 
 Так само для фінзвітності (крок Д5а): `grep 'ingest-cron.sh finstat' deploy/crontab`.
+
+Реєстру НАЗК (крок Д6б, щопонеділка о 04:40) потрібен ключ відбитка ПІБ. Він створюється
+на сервері, одразу йде в `.env` і на екран не виводиться; копія `.env` — перед зміною:
+
+```bash
+cp .env .env.bak-$(date +%F)
+key=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+printf '\nRISKUA_PERSON_KEY=%s\n' "$key" >> .env && unset key
+grep -c '^RISKUA_PERSON_KEY=' .env    # 1: ключ записано один раз
+crontab -l > ~/crontab.backup
+(crontab -l; grep 'ingest-cron.sh nazk' deploy/crontab) | crontab -
+```
 
 ## 5. Наступного ранку: чи cron справді працює
 

@@ -10,6 +10,7 @@ from riskua.config import DEFAULT_CONTACT, ConfigError, Settings, load_settings
 
 TOKEN = "123456:ABCdef_ghi-JKL"
 DATABASE_URL = "postgresql://riskua:secret@localhost:5432/riskua"
+PERSON_KEY = "ab" * 32
 
 
 def test_defaults_without_variables():
@@ -83,6 +84,8 @@ def test_reads_process_environment_by_default(tmp_path, monkeypatch):
         ("RISKUA_DATABASE_URL", "mysql://riskua@localhost/riskua"),
         ("RISKUA_BOT_TOKEN", "not a token"),
         ("RISKUA_ADMIN_CHAT_ID", "@admin"),
+        ("RISKUA_PERSON_KEY", "ab" * 31),
+        ("RISKUA_PERSON_KEY", "zz" * 32),
     ],
 )
 def test_invalid_values_name_the_variable(key, value):
@@ -99,6 +102,8 @@ def test_require_fails_with_variable_name():
         Settings().require_inbox_dir()
     with pytest.raises(ConfigError, match="RISKUA_ADMIN_CHAT_ID"):
         Settings().require_admin_chat_id()
+    with pytest.raises(ConfigError, match="RISKUA_PERSON_KEY"):
+        Settings().require_person_key()
 
 
 def test_require_returns_value():
@@ -114,7 +119,13 @@ def test_admin_chat_id_is_number_and_group_ids_are_negative(value, chat_id):
     assert settings.require_admin_chat_id() == chat_id
 
 
+def test_person_key_is_hex_of_at_least_32_bytes():
+    settings = load_settings({"RISKUA_PERSON_KEY": f" {PERSON_KEY} "}, dotenv_path=None)
+    assert settings.require_person_key() == bytes.fromhex(PERSON_KEY)
+
+
 def test_repr_hides_secrets():
-    text = repr(Settings(bot_token=TOKEN, database_url=DATABASE_URL))
+    text = repr(Settings(bot_token=TOKEN, database_url=DATABASE_URL, person_key=PERSON_KEY))
     assert TOKEN not in text
     assert "secret" not in text
+    assert PERSON_KEY not in text

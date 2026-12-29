@@ -4,7 +4,9 @@
 інакше завантаження на диск, розбір потоком, COPY у проміжні таблиці, перевірка кількості
 рядків і підміна робочих таблиць в одній транзакції. Кожен запуск лишає рядок у dataset_runs.
 Набір, якого сервер не може завантажити сам (АМКУ), бере файли з папки власника (Inbox).
-Набір, що накопичується (фінзвітність), робочих таблиць не підміняє, а лише доповнює.
+Набір, що накопичується (фінзвітність), робочих таблиць не підміняє, а лише доповнює. Набір
+з прямою адресою, без метаданих data.gov.ua (реєстр НАЗК), упізнається за вмістом файла: чи
+він змінився, видно лише після завантаження.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from riskua.db.datasets import (
     start_run,
 )
 from riskua.http.client import HttpClient
+from riskua.http.limits import DOWNLOAD_READ_TIMEOUT
 
 if sys.platform != "win32":
     # Модуля resource у Windows немає; пам'ять міряємо лише на сервері.
@@ -82,9 +85,10 @@ class Dataset:
     """Набір: звідки береться файл, у які таблиці йде і як розбирається.
 
     Файл на data.gov.ua задають package_id і resource_name (або pick, якщо назва ресурсу
-    змінюється з кожним оновленням), файли від власника — inbox. Перша таблиця — головна: за
-    кількістю її рядків перевіряється поріг MIN_ROW_SHARE. accumulate — набір, що
-    накопичується: рядки лише додаються, тож порогу немає (docs/decisions.md, 29.12.2026).
+    змінюється з кожним оновленням), файли від власника — inbox, файл за прямою адресою — url.
+    Перша таблиця — головна: за кількістю її рядків перевіряється поріг MIN_ROW_SHARE.
+    accumulate — набір, що накопичується: рядки лише додаються, тож порогу немає
+    (docs/decisions.md, 29.12.2026). read_timeout — для джерела, що довго готує відповідь.
     """
 
     key: str
@@ -95,10 +99,13 @@ class Dataset:
     inbox: Inbox | None = None
     pick: Callable[[Mapping[str, Any]], Resource] | None = None
     accumulate: bool = False
+    url: str = ""
+    read_timeout: float = DOWNLOAD_READ_TIMEOUT
 
     def __post_init__(self) -> None:
-        if bool(self.package_id) == (self.inbox is not None):
-            raise ValueError(f"dataset_source: {self.key} needs package_id or inbox, not both")
+        sources = (bool(self.package_id), self.inbox is not None, bool(self.url))
+        if sum(sources) != 1:
+            raise ValueError(f"dataset_source: {self.key} needs one of package_id, inbox, url")
 
 
 @dataclass(frozen=True, slots=True)
@@ -266,6 +273,9 @@ async def _locate(dataset: Dataset, context: Context) -> tuple[Resource, Path | 
     """Крок 1: який файл зараз у джерелі; для файлів на диску — ще й шлях до них."""
     if context.source_file is not None:
         return describe_file(context.source_file), context.source_file
+    if dataset.url:
+        # Метаданих немає: відбиток — SHA-256 файла, його знаємо лише після завантаження.
+        return Resource(dataset.url, None, ""), None
     if dataset.inbox is None:
         return await find_resource(context.http, dataset), None
     if context.inbox is None:
@@ -278,7 +288,7 @@ async def _download(dataset: Dataset, context: Context, resource: Resource) -> P
     """Крок 2 для data.gov.ua: файл на диск."""
     path = context.workdir / f"{dataset.key}-{dataset.resource_name or 'source'}"
     log.info("ingest_download", extra={"dataset": dataset.key, "url": resource.url})
-    await context.http.download(resource.url, path)
+    await context.http.download(resource.url, path, read_timeout=dataset.read_timeout)
     return path
 
 
@@ -293,6 +303,12 @@ async def _load(conn: Connection, dataset: Dataset, context: Context) -> RunResu
     require_free_space(context.workdir)
     # Файли на диску розбираємо на місці: завантажувати нічого.
     path = local if local is not None else await _download(dataset, context, resource)
+    if not resource.fingerprint:
+        with path.open("rb") as file:
+            source = replace(source, source_hash=hashlib.file_digest(file, "sha256").hexdigest())
+        if previous is not None and previous.source_hash == source.source_hash:
+            path.unlink(missing_ok=True)
+            return replace(source, status="unchanged")
     create_staging(conn, dataset.tables)
     try:
         # Розбір — хвилини роботи процесора: в окремому потоці, щоб не тримати цикл подій.

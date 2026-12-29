@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Завантаження набору за розкладом: deploy/ingest-cron.sh edr|debtors|amcu|bankruptcy|finstat.
+# Завантаження набору за розкладом: deploy/ingest-cron.sh edr|debtors|amcu|bankruptcy|finstat|nazk.
 #
 # - Один запуск набору за раз: якщо попередній ще триває, новий не стартує (flock), а сповіщає.
 # - Вивід docker compose — у $RISKUA_LOG_DIR/ingest-<набір>.log (типово ~/riskua-logs). Файл,
@@ -12,7 +12,7 @@
 # Встановлення й перевірка — docs/schedule.md.
 set -u
 
-dataset=${1:?набір: edr, debtors, amcu, bankruptcy або finstat}
+dataset=${1:?набір: edr, debtors, amcu, bankruptcy, finstat або nazk}
 repo=$(cd "$(dirname "$0")/.." && pwd)
 log_dir=${RISKUA_LOG_DIR:-$HOME/riskua-logs}
 log="$log_dir/ingest-$dataset.log"
