@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<DECLAR xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="S0100115.xsd">
+  <DECLARHEAD>
+    <TIN>01234567</TIN>
+    <C_DOC>S01</C_DOC>
+    <C_DOC_SUB>001</C_DOC_SUB>
+    <C_DOC_VER>15</C_DOC_VER>
+    <C_DOC_TYPE>0</C_DOC_TYPE>
+    <C_DOC_CNT>00002</C_DOC_CNT>
+    <C_REG>26</C_REG>
+    <C_RAJ>1</C_RAJ>
+    <PERIOD_MONTH>12</PERIOD_MONTH>
+    <PERIOD_TYPE>5</PERIOD_TYPE>
+    <PERIOD_YEAR>2025</PERIOD_YEAR>
+    <D_FILL>27022026</D_FILL>
+    <SOFTWARE>ВИГАДАНА ПРОГРАМА</SOFTWARE>
+  </DECLARHEAD>
+  <DECLARBODY>
+    <FIRM_EDRPOU>01234567</FIRM_EDRPOU>
+    <FIRM_NAME>ТОВАРИСТВО З ОБМЕЖЕНОЮ ВІДПОВІДАЛЬНІСТЮ "ВИГАДАНА КОМПАНІЯ"</FIRM_NAME>
+    <FIRM_KVED>99.99</FIRM_KVED>
+    <FIRM_KVEDNM>Вигаданий вид діяльності</FIRM_KVEDNM>
+    <FIRM_OPFCD>240</FIRM_OPFCD>
+    <FIRM_OPFNM>Товариство з обмеженою відповідальністю</FIRM_OPFNM>
+    <FIRM_ADR>Україна, 01001, місто Київ,
+      вул. Вигадана, буд. 1</FIRM_ADR>
+    <KATOTTG>UA80000000000093317</KATOTTG>
+    <FIRM_TERR>Київ</FIRM_TERR>
+    <OBL>Київ</OBL>
+    <RAY xsi:nil="true"/>
+    <N3>49</N3>
+    <N4>1</N4>
+    <N5 xsi:nil="true"/>
+    <FIRM_RUK>І. ВИГАДАНИЙ</FIRM_RUK>
+    <FIRM_BUH>О. ВИГАДАНА</FIRM_BUH>
+    <FIRM_TELORG>0441234567</FIRM_TELORG>
+    <MY_DATE>31122025</MY_DATE>
+    <A1300>184363</A1300>
+    <B1300>190000</B1300>
+    <A1495>-4500</A1495>
+    <B1495>47144</B1495>
+    <B1030 xsi:nil="true"/>
+  </DECLARBODY>
+</DECLAR>

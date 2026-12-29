@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# Завантаження набору за розкладом: deploy/ingest-cron.sh edr|debtors|amcu|bankruptcy (cron).
+# Завантаження набору за розкладом: deploy/ingest-cron.sh edr|debtors|amcu|bankruptcy|finstat.
 #
 # - Один запуск набору за раз: якщо попередній ще триває, новий не стартує (flock), а сповіщає.
 # - Вивід docker compose — у $RISKUA_LOG_DIR/ingest-<набір>.log (типово ~/riskua-logs). Файл,
 #   більший за 5 МБ, перейменовується в .1, лишається 4 старі.
 # - Код виходу не 0 — сповіщення адміну в Telegram: python -m riskua.bot.notify у контейнері
 #   бота (токен і RISKUA_ADMIN_CHAT_ID — з .env). Коди: 1 — збій, 2 — рядків поменшало понад
-#   10 %, 75 — попередній запуск ще триває, 137 — процес зупинено (пам'ять), інші — Docker.
+#   10 % (у фінзвітності — файл без звітів), 75 — попередній запуск ще триває, 137 — процес
+#   зупинено (пам'ять), інші — Docker.
 #
 # Встановлення й перевірка — docs/schedule.md.
 set -u
 
-dataset=${1:?набір: edr, debtors, amcu або bankruptcy}
+dataset=${1:?набір: edr, debtors, amcu, bankruptcy або finstat}
 repo=$(cd "$(dirname "$0")/.." && pwd)
 log_dir=${RISKUA_LOG_DIR:-$HOME/riskua-logs}
 log="$log_dir/ingest-$dataset.log"

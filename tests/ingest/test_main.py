@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import hashlib
 import io
 import shutil
 import zipfile
@@ -24,6 +25,8 @@ SAMPLE = FIXTURES / "edr" / "UO_sample.xml"
 DEBTORS_SAMPLE = FIXTURES / "debtors" / "erb_sample.csv"
 AMCU_SAMPLES = sorted((FIXTURES / "amcu").glob("*.xlsx"))
 BANKRUPTCY_SAMPLE = FIXTURES / "bankruptcy" / "bankruptcy_sample.csv"
+FINSTAT_SAMPLE = FIXTURES / "finstat" / "S0100115.xml"
+FINSTAT_NAME = "Фінансова звітність підприємств за 2025 рік (подана у період з 2026-01-01 по …)"
 ZIP_URL = "https://data.gov.ua/files/UO.zip"
 
 
@@ -74,8 +77,8 @@ def site(monkeypatch, database_url, tmp_path) -> Site:
     return site
 
 
-def ingest(tmp_path: Path, dataset: str = "edr") -> int:
-    return cli.main(["run", dataset, "--workdir", str(tmp_path / "work")])
+def ingest(tmp_path: Path, dataset: str = "edr", *options: str) -> int:
+    return cli.main(["run", dataset, "--workdir", str(tmp_path / "work"), *options])
 
 
 def count(database_url: str, table: str) -> int:
@@ -157,6 +160,31 @@ def test_bankruptcy_notices_are_loaded_then_unchanged(site, database_url, tmp_pa
 
 
 @pytest.mark.db
+def test_finstat_copy_is_loaded_from_file(site, database_url, tmp_path):
+    report = archive(FINSTAT_SAMPLE.read_bytes(), "01234567_1_2026-02-27_10-15-30.xml")
+    copy = tmp_path / "riskua-archive" / "fin_zvit_2025.zip"
+    copy.parent.mkdir()
+    copy.write_bytes(archive(report, "FG_2026-01-01_2026-12-16_2025_S0100115.zip"))
+    assert ingest(tmp_path, "finstat", "--file", str(copy)) == 0
+    assert count(database_url, "finstat_reports") == 1
+    assert copy.exists()
+    # Той самий файл у джерелі: file_hash_sum у метаданих — MD5, як у копії.
+    md5 = hashlib.md5(copy.read_bytes(), usedforsecurity=False).hexdigest()
+    site.publish(copy.read_bytes(), md5, name=FINSTAT_NAME)
+    assert ingest(tmp_path, "finstat") == 0
+    with psycopg.connect(database_url) as conn:
+        runs = conn.execute(
+            "SELECT status, row_count, source_url FROM dataset_runs ORDER BY started_at"
+        ).fetchall()
+    assert runs == [("loaded", 1, str(copy)), ("unchanged", None, ZIP_URL)]
+
+
+@pytest.mark.db
+def test_missing_file_exits_with_one(site, tmp_path):
+    assert ingest(tmp_path, "finstat", "--file", str(tmp_path / "nope.zip")) == 1
+
+
+@pytest.mark.db
 def test_failure_exits_with_one(site, tmp_path):
     site.publish(None, "hash-1")
     assert ingest(tmp_path) == 1
@@ -220,3 +248,4 @@ def test_unknown_dataset_is_rejected(capsys):
     assert "debtors" in error
     assert "amcu" in error
     assert "bankruptcy" in error
+    assert "finstat" in error
