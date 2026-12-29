@@ -21,6 +21,9 @@ DEBTORS_MAX_DAYS = 2
 AMCU_MAX_DAYS = 62
 # Оголошення ДСА про банкрутство — щодня, як боржники: дві доби.
 BANKRUPTCY_MAX_DAYS = 2
+# Фінзвітність Держстат оновлює приблизно щомісяця, а ми перевіряємо щоночі: два місяці
+# без вдалої перевірки — два цикли оновлення джерела, як для АМКУ.
+FINSTAT_MAX_DAYS = 62
 
 NEVER_LOADED = "dataset_never_loaded"
 
@@ -39,6 +42,7 @@ STALENESS = {
     Source.DEBTORS: Staleness(DEBTORS_MAX_DAYS),
     Source.AMCU: Staleness(AMCU_MAX_DAYS, by_file_date=True),
     Source.BANKRUPTCY: Staleness(BANKRUPTCY_MAX_DAYS),
+    Source.FINSTAT: Staleness(FINSTAT_MAX_DAYS),
 }
 
 

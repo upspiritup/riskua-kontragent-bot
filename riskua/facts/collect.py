@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date
 
+from riskua.db.finstat import FinstatRow, finstat_rows
 from riskua.db.lookup import (
     AmcuRow,
     AsyncConnection,
@@ -39,6 +40,7 @@ from riskua.db.lookup import (
 from riskua.domain.models import Case, CheckState, Coverage, Fact, Group, Source
 from riskua.facts.courts import COURT_CASES_COVERAGE, bankruptcy_facts
 from riskua.facts.debts import debt_facts
+from riskua.facts.finstat import finstat_facts
 from riskua.facts.freshness import coverage
 from riskua.facts.identity import INACTIVE_STATES, identity_facts
 from riskua.facts.ownership import link_facts, link_targets, ownership_facts
@@ -100,6 +102,12 @@ async def read_bankruptcy(
     return await dataset_freshness(conn, Source.BANKRUPTCY), await bankruptcy_rows(conn, edrpou)
 
 
+async def read_finstat(
+    conn: AsyncConnection, edrpou: str
+) -> tuple[Freshness, tuple[FinstatRow, ...]]:
+    return await dataset_freshness(conn, Source.FINSTAT), await finstat_rows(conn, edrpou)
+
+
 async def guarded[T](
     pool: Pool, read: Callable[[AsyncConnection, str], Awaitable[T]], edrpou: str
 ) -> T | None:
@@ -148,11 +156,12 @@ def links_coverage(edr: tuple[Freshness, EdrRows] | None) -> tuple[Coverage, ...
 
 async def collect_case(pool: Pool, edrpou: str, today: date) -> Case:
     """Усі факти й стан груп для коду ЄДРПОУ (8 цифр)."""
-    edr, debts, amcu, bankruptcy = await asyncio.gather(
+    edr, debts, amcu, bankruptcy, finstat = await asyncio.gather(
         guarded(pool, read_edr, edrpou),
         guarded(pool, read_debts, edrpou),
         guarded(pool, read_amcu, edrpou),
         guarded(pool, read_bankruptcy, edrpou),
+        guarded(pool, read_finstat, edrpou),
     )
     # Назви з боржників, АМКУ і ДСА порівнюються з ЄДР; кода в ЄДР немає — не порівнюються.
     edr_name = edr[1].company.name if edr and edr[1].company else None
@@ -179,6 +188,7 @@ async def collect_case(pool: Pool, edrpou: str, today: date) -> Case:
             today,
             lambda rows, as_of: bankruptcy_facts(rows, edr_name, as_of),
         ),
+        part(finstat, Source.FINSTAT, (Group.ACTIVITY,), today, finstat_facts),
     )
     facts = tuple(fact for found, _ in parts for fact in found)
     states = (

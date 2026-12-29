@@ -34,6 +34,8 @@ def test_never_loaded_dataset_is_unavailable():
         (Source.EDR, 15, CheckState.STALE),
         (Source.DEBTORS, 2, CheckState.CHECKED),
         (Source.DEBTORS, 3, CheckState.STALE),
+        (Source.FINSTAT, 62, CheckState.CHECKED),
+        (Source.FINSTAT, 63, CheckState.STALE),
     ],
 )
 def test_data_gov_ua_dataset_is_stale_by_last_successful_check(source, checked_days_ago, expected):

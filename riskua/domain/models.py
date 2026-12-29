@@ -12,6 +12,8 @@ from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 
+from riskua.domain.finstat import FinancialReport
+
 
 class Group(StrEnum):
     """Сім груп фактів, правил і розділів звіту (правила, розділ 2)."""
@@ -32,6 +34,7 @@ class Source(StrEnum):
     DEBTORS = "debtors"
     AMCU = "amcu"
     BANKRUPTCY = "bankruptcy"  # оголошення ДСА у справах про банкрутство
+    FINSTAT = "finstat"  # фінансова звітність підприємств, Держстат
     SANCTIONS_NSDC = "sanctions_nsdc"
     COURT_CASES = "court_cases"  # судові справи ДСА, ще не підключено (docs/dossier.md, Д10)
 
@@ -148,6 +151,8 @@ class FactKind(StrEnum):
     # Справи про банкрутство з оголошень ДСА.
     BANKRUPTCY_CASE = "bankruptcy_case"
     BANKRUPTCY_NAME_MISMATCH = "bankruptcy_name_mismatch"
+    # Фінзвітність Держстату: останній звіт за кожен звітний рік.
+    FINANCIAL_REPORT = "financial_report"
 
 
 FACT_GROUPS: Mapping[FactKind, Group] = {
@@ -189,6 +194,7 @@ FACT_GROUPS: Mapping[FactKind, Group] = {
     FactKind.AMCU_NAME_MISMATCH: Group.SANCTIONS,
     FactKind.BANKRUPTCY_CASE: Group.COURTS,
     FactKind.BANKRUPTCY_NAME_MISMATCH: Group.COURTS,
+    FactKind.FINANCIAL_REPORT: Group.ACTIVITY,
 }
 
 # Значення факту. Складені факти — невеликі класи нижче, а не словники: поля видно в коді.
@@ -202,6 +208,7 @@ type FactValue = (
     | DebtGroup
     | AmcuDecision
     | BankruptcyCase
+    | FinancialReport
     | PersonCompanies
     | LinkedCompany
     | tuple[FactValue, ...]
