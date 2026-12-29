@@ -43,7 +43,6 @@ NOT_MODIFIED = 304
 NOT_FOUND_STATUSES = frozenset({404, 410})
 ANSWER_STATUSES = NOT_FOUND_STATUSES | {NOT_MODIFIED}
 LIVE_TIMEOUT = httpx.Timeout(LIVE_READ_TIMEOUT, connect=CONNECT_TIMEOUT)
-DOWNLOAD_TIMEOUT = httpx.Timeout(DOWNLOAD_READ_TIMEOUT, connect=CONNECT_TIMEOUT)
 
 
 class SourceUnavailableError(Exception):
@@ -162,15 +161,23 @@ class HttpClient:
         return await self._send(request, _read_live)
 
     async def download(
-        self, url: str, destination: Path, *, headers: Mapping[str, str] | None = None
+        self,
+        url: str,
+        destination: Path,
+        *,
+        headers: Mapping[str, str] | None = None,
+        read_timeout: float = DOWNLOAD_READ_TIMEOUT,
     ) -> Download:
         """Потоково зберігає файл набору в destination.
 
         If-None-Match чи If-Modified-Since у headers дають 304, якщо файл не змінився.
         Файл пишеться поруч із суфіксом .part і перейменовується лише після повного
         завантаження: обірване завантаження не лишає напівфайла під справжнім ім'ям.
+        read_timeout — найдовша пауза між порціями даних; повільному джерелу —
+        SLOW_DOWNLOAD_READ_TIMEOUT.
         """
-        request = self._client.build_request("GET", url, headers=headers, timeout=DOWNLOAD_TIMEOUT)
+        timeout = httpx.Timeout(read_timeout, connect=CONNECT_TIMEOUT)
+        request = self._client.build_request("GET", url, headers=headers, timeout=timeout)
         return await self._send(request, lambda response: _save(response, destination))
 
     async def _send[T](self, request: httpx.Request, read: Reader[T]) -> T:

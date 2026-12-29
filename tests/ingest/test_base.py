@@ -84,6 +84,8 @@ GROWING = Dataset(
 )
 INBOX = Inbox(".txt", lambda path: date.fromisoformat(path.stem))
 OWNER_SAMPLE = Dataset("owner_sample", (ITEMS, TAGS), parse_inbox, inbox=INBOX)
+# Файл за прямою адресою, без метаданих data.gov.ua, і повільне джерело (як реєстр НАЗК).
+DIRECT = Dataset("direct", (ITEMS, TAGS), parse_items, url=FILE_URL, read_timeout=600.0)
 
 
 def lines(count: int) -> bytes:
@@ -97,6 +99,7 @@ class Site:
         self.resources: list[dict] = []
         self.body: bytes | None = None
         self.paths: list[str] = []
+        self.read_timeouts: list[float] = []
 
     def publish(self, body: bytes | None, fingerprint: str) -> None:
         self.body = body
@@ -112,6 +115,7 @@ class Site:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.paths.append(request.url.path)
+        self.read_timeouts.append(request.extensions["timeout"]["read"])
         if str(request.url).startswith(CKAN_PACKAGE):
             return httpx.Response(200, json={"result": {"resources": self.resources}})
         if str(request.url) == FILE_URL and self.body is not None:
@@ -221,6 +225,8 @@ def test_dataset_has_exactly_one_source():
         Dataset("nowhere", (ITEMS,), parse_items)
     with pytest.raises(ValueError, match="dataset_source"):
         Dataset("both", (ITEMS,), parse_items, package_id="package-1", inbox=INBOX)
+    with pytest.raises(ValueError, match="dataset_source"):
+        Dataset("both", (ITEMS,), parse_items, package_id="package-1", url=FILE_URL)
 
 
 def test_pick_resource_without_match_raises():
@@ -294,6 +300,25 @@ def test_unchanged_file_is_not_downloaded(site, database, tmp_path):
     assert site.paths == ["/api/3/action/package_show"]
     statuses = query(database, "SELECT status FROM dataset_runs ORDER BY id")
     assert statuses == [("loaded",), ("unchanged",)]
+
+
+@pytest.mark.db
+def test_direct_url_is_recognized_by_content(site, database, tmp_path):
+    site.publish(lines(3), "unused")
+    digest = hashlib.sha256(lines(3)).hexdigest()
+    first = load(site, database, tmp_path, DIRECT)
+    assert (first.status, first.row_count, first.source_hash) == ("loaded", 3, digest)
+    assert first.source_modified_at is None
+    # Той самий вміст: файл завантажено і прибрано, таблиці не чіпали.
+    again = load(site, database, tmp_path, DIRECT)
+    assert (again.status, again.source_hash) == ("unchanged", digest)
+    assert list(tmp_path.iterdir()) == []
+    site.publish(lines(4), "unused")
+    assert load(site, database, tmp_path, DIRECT).status == "loaded"
+    assert query(database, "SELECT count(*) FROM items") == [(4,)]
+    # Метаданих data.gov.ua не питали, а повільному джерелу дали довгий таймаут.
+    assert set(site.paths) == {"/files/items.txt"}
+    assert set(site.read_timeouts) == {600.0}
 
 
 @pytest.mark.db

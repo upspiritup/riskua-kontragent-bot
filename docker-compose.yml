@@ -84,6 +84,8 @@ services:
     environment:
       <<: *environment
       RISKUA_INBOX_DIR: /data/inbox
+      # Ключ відбитка ПІБ для реєстру НАЗК (riskua/db/person_key.py): лише в .env, не в git.
+      RISKUA_PERSON_KEY: ${RISKUA_PERSON_KEY:-}
     # Файли наборів, яких сервер не може завантажити сам (АМКУ), кладе власник у папку поруч
     # із репозиторієм, поза git: ../riskua-inbox/<набір>/. Контейнер її лише читає. Створіть її
     # до першого запуску від свого користувача (mkdir -p ../riskua-inbox/amcu): якщо її немає,

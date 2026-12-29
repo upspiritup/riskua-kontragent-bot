@@ -27,6 +27,8 @@ AMCU_SAMPLES = sorted((FIXTURES / "amcu").glob("*.xlsx"))
 BANKRUPTCY_SAMPLE = FIXTURES / "bankruptcy" / "bankruptcy_sample.csv"
 FINSTAT_SAMPLE = FIXTURES / "finstat" / "S0100115.xml"
 FINSTAT_NAME = "Фінансова звітність підприємств за 2025 рік (подана у період з 2026-01-01 по …)"
+NAZK_SAMPLE = FIXTURES / "nazk" / "getAllData_sample.json"
+NAZK_URL = "https://corruptinfo.nazk.gov.ua/ep/1.0/corrupt/getAllData"
 ZIP_URL = "https://data.gov.ua/files/UO.zip"
 
 
@@ -60,6 +62,8 @@ class Site:
             return httpx.Response(200, json={"result": {"resources": [resource]}})
         if str(request.url) == ZIP_URL and self.body is not None:
             return httpx.Response(200, content=self.body)
+        if str(request.url) == NAZK_URL:
+            return httpx.Response(200, content=NAZK_SAMPLE.read_bytes())
         return httpx.Response(404)
 
 
@@ -240,6 +244,20 @@ def test_amcu_without_inbox_setting_fails(site, monkeypatch, tmp_path):
     assert ingest(tmp_path, "amcu") == 1
 
 
+@pytest.mark.db
+def test_nazk_is_loaded_with_person_key(site, monkeypatch, database_url, tmp_path):
+    monkeypatch.setenv("RISKUA_PERSON_KEY", "ab" * 32)
+    assert ingest(tmp_path, "nazk") == 0
+    assert count(database_url, "nazk_records") == 4
+
+
+@pytest.mark.db
+def test_nazk_without_person_key_fails(site, monkeypatch, database_url, tmp_path):
+    monkeypatch.delenv("RISKUA_PERSON_KEY", raising=False)
+    assert ingest(tmp_path, "nazk") == 1
+    assert count(database_url, "nazk_records") == 0
+
+
 def test_unknown_dataset_is_rejected(capsys):
     with pytest.raises(SystemExit):
         cli.main(["run", "nope"])
@@ -249,3 +267,4 @@ def test_unknown_dataset_is_rejected(capsys):
     assert "amcu" in error
     assert "bankruptcy" in error
     assert "finstat" in error
+    assert "nazk" in error

@@ -22,6 +22,9 @@ DATABASE_SCHEMES = ("postgresql://", "postgres://")
 TOKEN_PATTERN = re.compile(r"\d+:[A-Za-z0-9_-]+")
 # Chat id у Telegram — ціле число; у груп воно від'ємне.
 CHAT_ID_PATTERN = re.compile(r"-?\d+")
+# Ключ відбитка ПІБ — щонайменше 32 випадкові байти в hex: python3 -c "import secrets;
+# print(secrets.token_hex(32))". Короткий ключ можна підібрати, і відбитки стануть іменами.
+PERSON_KEY_PATTERN = re.compile(r"(?:[0-9a-fA-F]{2}){32,}")
 
 
 class ConfigError(RuntimeError):
@@ -39,6 +42,7 @@ class Settings:
     database_url: str = field(default="", repr=False)
     inbox_dir: str = ""
     admin_chat_id: str = ""
+    person_key: str = field(default="", repr=False)
 
     def require_bot_token(self) -> str:
         """Токен бота; без нього бот не стартує."""
@@ -56,6 +60,10 @@ class Settings:
         """Кому бот шле сповіщення про збої завантаження наборів (docs/schedule.md)."""
         return int(_required(self.admin_chat_id, "ADMIN_CHAT_ID"))
 
+    def require_person_key(self) -> bytes:
+        """Ключ відбитка ПІБ (riskua/db/person_key.py): реєстр НАЗК і зіставлення людей."""
+        return bytes.fromhex(_required(self.person_key, "PERSON_KEY"))
+
 
 def load_settings(
     environ: Mapping[str, str] | None = None,
@@ -71,6 +79,7 @@ def load_settings(
         database_url=values.get("DATABASE_URL", ""),
         inbox_dir=values.get("INBOX_DIR", ""),
         admin_chat_id=values.get("ADMIN_CHAT_ID", ""),
+        person_key=values.get("PERSON_KEY", ""),
     )
     _validate(settings)
     return settings
@@ -101,6 +110,8 @@ def _validate(settings: Settings) -> None:
         raise ConfigError(f"{PREFIX}BOT_TOKEN не схожий на токен від @BotFather")
     if settings.admin_chat_id and CHAT_ID_PATTERN.fullmatch(settings.admin_chat_id) is None:
         raise ConfigError(f"{PREFIX}ADMIN_CHAT_ID має бути числом: chat id у Telegram")
+    if settings.person_key and PERSON_KEY_PATTERN.fullmatch(settings.person_key) is None:
+        raise ConfigError(f"{PREFIX}PERSON_KEY: потрібно щонайменше 32 байти в hex (64 символи)")
 
 
 def _required(value: str, name: str) -> str:

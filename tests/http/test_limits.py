@@ -23,6 +23,7 @@ def test_prozorro_hosts_get_their_own_limit():
 def test_numbers_match_project_rules():
     assert (limits.CONNECT_TIMEOUT, limits.LIVE_READ_TIMEOUT) == (5.0, 15.0)
     assert limits.DOWNLOAD_READ_TIMEOUT == 60.0
+    assert limits.SLOW_DOWNLOAD_READ_TIMEOUT == 600.0
     assert limits.RETRY_DELAYS == (1.0, 2.0, 4.0)
     assert limits.RETRY_JITTER == 0.5
     assert limits.RETRY_AFTER_LIMIT == 60.0

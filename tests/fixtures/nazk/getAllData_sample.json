@@ -1,0 +1,112 @@
+[
+ {
+  "id": 101,
+  "entityType": {
+   "code": 0,
+   "name": "Фізична особа"
+  },
+  "punishmentType": {
+   "code": 0,
+   "name": "Судове рішення"
+  },
+  "indLastNameOnOffenseMoment": "Приклад",
+  "indFirstNameOnOffenseMoment": "Петро",
+  "indPatronymicOnOffenseMoment": "Петрович",
+  "courtName": "Луцький міськрайонний суд Волинської області",
+  "courtCaseNumber": "161/123/24",
+  "sentenceDate": "2024-03-15T00:00:00",
+  "punishmentStart": "2024-04-01T00:00:00",
+  "codexArticles": [
+   null,
+   {
+    "codexArticleId": 1,
+    "codexArticleName": "Порушення обмежень щодо сумісництва та суміщення з іншими видами діяльності"
+   }
+  ]
+ },
+ {
+  "id": 102,
+  "entityType": {
+   "code": 0,
+   "name": "Фізична особа"
+  },
+  "punishmentType": {
+   "code": 1,
+   "name": "Дисциплінарне стягнення"
+  },
+  "indLastNameOnOffenseMoment": "Зразок",
+  "indFirstNameOnOffenseMoment": "Ольга",
+  "indPatronymicOnOffenseMoment": "Іванівна",
+  "decreeDate": "2025-06-02T00:00:00",
+  "decreeNumber": "15-к",
+  "codexArticles": null
+ },
+ {
+  "id": 103,
+  "entityType": {
+   "code": 0,
+   "name": "Фізична особа"
+  },
+  "punishmentType": {
+   "code": 0,
+   "name": "Судове рішення"
+  },
+  "indLastNameOnOffenseMoment": "Безпобатькович",
+  "indFirstNameOnOffenseMoment": "Іван",
+  "indPatronymicOnOffenseMoment": null,
+  "courtName": "Приморський районний суд м. Одеси"
+ },
+ {
+  "id": 104,
+  "entityType": {
+   "code": 1,
+   "name": "Юридична особа"
+  },
+  "punishmentType": {
+   "code": 0,
+   "name": "Судове рішення"
+  },
+  "leRegistrationNumber": "1234567",
+  "leFullNameOnOffenseMoment": "ТОВ «ЗРАЗОК»",
+  "courtName": "Вищий антикорупційний суд",
+  "sentenceDate": "2024-11-20T00:00:00",
+  "codexArticles": [
+   {
+    "codexArticleId": 2,
+    "codexArticleName": "Зловживання впливом"
+   },
+   {
+    "codexArticleId": 3,
+    "codexArticleName": " Службове  підроблення "
+   }
+  ]
+ },
+ {
+  "id": 105,
+  "entityType": {
+   "code": 1
+  },
+  "punishmentType": {
+   "code": 0
+  },
+  "leRegistrationNumber": null
+ },
+ {
+  "id": 106,
+  "entityType": {
+   "code": 0,
+   "name": "Фізична особа"
+  },
+  "punishmentType": {
+   "code": 0,
+   "name": "Судове рішення"
+  },
+  "indLastNameOnOffenseMoment": "Мар’яненко",
+  "indFirstNameOnOffenseMoment": "Ольга",
+  "indPatronymicOnOffenseMoment": "Петрівна",
+  "courtName": "Шевченківський районний суд м. Києва",
+  "sentenceDate": "0026-05-12T00:00:00",
+  "courtCaseNumber": " 761/5/26 "
+ },
+ null
+]

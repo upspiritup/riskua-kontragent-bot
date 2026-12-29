@@ -8,3 +8,5 @@
 10 2 * * * $HOME/riskua-kontragent-bot/deploy/ingest-cron.sh amcu
 10 3 * * * $HOME/riskua-kontragent-bot/deploy/ingest-cron.sh bankruptcy
 10 4 * * * $HOME/riskua-kontragent-bot/deploy/ingest-cron.sh finstat
+# Реєстр НАЗК — раз на тиждень, у понеділок: сервер НАЗК ≈ 200 с готує відповідь на ≈ 52 МБ.
+40 4 * * 1 $HOME/riskua-kontragent-bot/deploy/ingest-cron.sh nazk
