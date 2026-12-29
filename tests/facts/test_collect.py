@@ -1,7 +1,7 @@
 """Тести riskua/facts/collect.py з базою: справа за кодом, стан груп, збій однієї таблиці.
 
-Дані вигадані: набори завантажено, компанія має запис у ЄДР, провадження, рішення АМКУ і
-справу про банкрутство.
+Дані вигадані: набори завантажено, компанія має запис у ЄДР, провадження, рішення АМКУ,
+справу про банкрутство і звіт малого підприємства за 2025 рік.
 """
 
 from __future__ import annotations
@@ -10,12 +10,14 @@ import asyncio
 import logging
 import time
 from datetime import date
+from decimal import Decimal
 
 import psycopg
 import pytest
 
 from riskua.db.lookup import check_pool
 from riskua.db.migrate import apply_pending, discover
+from riskua.domain.finstat import ReportForm
 from riskua.domain.models import (
     BankruptcyStage,
     CheckState,
@@ -43,6 +45,7 @@ RUNS = [
     ("debtors", "2026-12-20 04:00Z", "2026-12-20 04:03Z", "2026-11-13 08:00Z"),
     ("amcu", "2026-12-06 10:00Z", "2026-12-06 10:01Z", "2026-12-04 00:00Z"),
     ("bankruptcy", "2026-12-20 05:00Z", "2026-12-20 05:01Z", "2026-12-19 18:00Z"),
+    ("finstat", "2026-12-20 04:10Z", "2026-12-20 04:16Z", "2026-12-17 16:47Z"),
 ]
 COMPANIES = [
     (1, CODE, 'ТОВАРИСТВО З ОБМЕЖЕНОЮ ВІДПОВІДАЛЬНІСТЮ "ПРИКЛАД"', "зареєстровано", "2015-03-02"),
@@ -90,6 +93,12 @@ def database(database_url) -> str:
                 ),
                 (CODE, "2026-06-10", "Повідомлення про введення процедури санації"),
             ],
+        )
+        conn.execute(
+            "INSERT INTO finstat_reports (edrpou, report_year, form, file_name, filed_at, "
+            "kved, employees, revenue) VALUES (%s, 2025, 'S0110014', 'a.xml', "
+            "'2026-02-10 09:00Z', '46.90', 12, 4100.2)",
+            (CODE,),
         )
     return database_url
 
@@ -150,11 +159,19 @@ def test_full_case(database):
         2,
     )
     assert not case.of(FactKind.BANKRUPTCY_NAME_MISMATCH)
+    [report] = values(case, FactKind.FINANCIAL_REPORT)
+    assert (report.year, report.form, report.kved, report.revenue) == (
+        2025,
+        ReportForm.SMALL,
+        "46.90",
+        Decimal("4100.2"),
+    )
     # «Станом на» — дата файла набору, з якого факт.
     assert case.first(FactKind.NAME).as_of == date(2026, 11, 10)
     assert case.first(FactKind.ENFORCEMENT_TOTAL).as_of == date(2026, 11, 13)
     assert case.first(FactKind.AMCU_DECISION).as_of == date(2026, 12, 4)
     assert case.first(FactKind.BANKRUPTCY_CASE).as_of == date(2026, 12, 19)
+    assert case.first(FactKind.FINANCIAL_REPORT).as_of == date(2026, 12, 17)
     states = {group: case.state(group) for group in Group}
     assert states == {
         Group.IDENTITY: CheckState.CHECKED,
@@ -162,7 +179,7 @@ def test_full_case(database):
         Group.DEBTS: CheckState.CHECKED,
         Group.SANCTIONS: CheckState.NOT_CONNECTED,  # РНБО ще не підключено
         Group.COURTS: CheckState.NOT_CONNECTED,  # судових справ ще немає, банкрутство є
-        Group.ACTIVITY: CheckState.NOT_CONNECTED,
+        Group.ACTIVITY: CheckState.CHECKED,  # фінзвітність
         Group.WEBSITE: CheckState.NOT_CONNECTED,
     }
 
